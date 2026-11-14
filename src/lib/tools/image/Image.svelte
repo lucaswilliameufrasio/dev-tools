@@ -1,12 +1,14 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { downloadBytes, formatBytes } from '#lib/download.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import CopyButton from '#lib/ui/CopyButton.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import Segmented from '#lib/ui/Segmented.svelte';
 	import {
 		baseName,
 		buildDataUri,
+		buildStoredZip,
 		bytesToBase64,
 		cssSnippet,
 		extensionFor,
@@ -20,10 +22,14 @@
 		MAX_QUEUE,
 		MAX_ZIP_BYTES,
 		OUTPUT_FORMATS,
+		outputFileName,
 		percentSaved,
 		readZipImages,
 		sniffMime,
+		summarizeBatch,
 		targetSize,
+		type BatchMetricInput,
+		type BatchSummary,
 		type OutputFormat,
 		type ZipRead
 	} from './image';
@@ -63,11 +69,29 @@
 		| { kind: 'busy' }
 		| { kind: 'error' }
 		| { kind: 'done'; bytes: Uint8Array; mime: string; width: number; height: number; url: string };
+	type EncodeSettings = {
+		format: OutputFormat;
+		quality: number;
+		maxWidth: number | undefined;
+		maxHeight: number | undefined;
+		keepAspect: boolean;
+	};
+	type Encoded = { blob: Blob; bytes: Uint8Array; width: number; height: number };
+	type BatchJob =
+		| { type: 'idle' }
+		| { type: 'running'; done: number; total: number }
+		| { type: 'done'; summary: BatchSummary }
+		| { type: 'too-big'; summary: BatchSummary }
+		| { type: 'failed' };
+	type WorkTab = 'file' | 'convert';
 
 	const SHOW_LIMIT = 200_000;
 
 	let source = $state<Source>({ kind: 'none' });
 	let conversion = $state<Conversion>({ kind: 'idle' });
+	let workTab = $state<WorkTab>('convert');
+	let applyAll = $state(false);
+	let batchJob = $state<BatchJob>({ type: 'idle' });
 	let supported = $state<OutputFormat[]>(['image/png']);
 	let unsupported = $state<OutputFormat[]>([]);
 	let format = $state<OutputFormat>('image/webp');
@@ -80,11 +104,21 @@
 	let sequence = 0;
 	let intakeToken = 0;
 	let openToken = 0;
+	let batchToken = 0;
 
 	const queue = $derived(batch.kind === 'ready' ? batch : undefined);
 	const currentName = $derived(queue === undefined ? '' : (queue.items[queue.index]?.name ?? ''));
 
 	const loaded = $derived(source.kind === 'loaded' ? source : undefined);
+	const workTabs = $derived.by((): { value: WorkTab; label: string }[] => [
+		{ value: 'file', label: t('image.tabFile') },
+		{ value: 'convert', label: t('image.tabConvert') }
+	]);
+	const resultDelta = $derived(
+		loaded !== undefined && conversion.kind === 'done'
+			? percentSaved(loaded.bytes.length, conversion.bytes.length)
+			: undefined
+	);
 	const base64 = $derived(loaded ? bytesToBase64(loaded.bytes) : '');
 	const dataUri = $derived(
 		loaded ? buildDataUri(loaded.mime ?? loaded.declaredType, loaded.bytes) : ''
@@ -113,6 +147,51 @@
 		return new Promise((resolve) => {
 			canvas.toBlob(resolve, mime, q);
 		});
+	}
+
+	async function encodeElement(
+		element: HTMLImageElement,
+		settings: EncodeSettings
+	): Promise<Encoded | undefined> {
+		if (element.naturalWidth < 1 || element.naturalHeight < 1) {
+			return undefined;
+		}
+		const size = targetSize(
+			{ width: element.naturalWidth, height: element.naturalHeight },
+			settings.maxWidth,
+			settings.maxHeight,
+			settings.keepAspect
+		);
+		if (size.width > MAX_DIMENSION || size.height > MAX_DIMENSION) {
+			return undefined;
+		}
+		try {
+			const canvas = document.createElement('canvas');
+			canvas.width = size.width;
+			canvas.height = size.height;
+			const context = canvas.getContext('2d');
+			if (!context) {
+				return undefined;
+			}
+			if (settings.format === 'image/jpeg') {
+				context.fillStyle = '#ffffff';
+				context.fillRect(0, 0, size.width, size.height);
+			}
+			context.drawImage(element, 0, 0, size.width, size.height);
+			const quality = settings.format === 'image/png' ? undefined : settings.quality / 100;
+			const blob = await canvasToBlob(canvas, settings.format, quality);
+			if (!blob) {
+				return undefined;
+			}
+			return {
+				blob,
+				bytes: new Uint8Array(await blob.arrayBuffer()),
+				width: size.width,
+				height: size.height
+			};
+		} catch {
+			return undefined;
+		}
 	}
 
 	onMount(() => {
@@ -188,9 +267,16 @@
 		};
 	}
 
+	function stopBatch(): void {
+		batchToken += 1;
+		applyAll = false;
+		batchJob = { type: 'idle' };
+	}
+
 	function clear(): void {
 		intakeToken += 1;
 		openToken += 1;
+		stopBatch();
 		release();
 		conversion = { kind: 'idle' };
 		source = { kind: 'none' };
@@ -480,6 +566,7 @@
 		}
 		const token = ++intakeToken;
 		openToken += 1;
+		stopBatch();
 		release();
 		conversion = { kind: 'idle' };
 		source = { kind: 'none' };
@@ -613,67 +700,41 @@
 
 	$effect(() => {
 		const current = loaded;
-		const chosen = format;
-		const q = quality / 100;
-		const limitW = maxWidth;
-		const limitH = maxHeight;
-		const aspect = keepAspect;
+		const settings: EncodeSettings = {
+			format,
+			quality,
+			maxWidth,
+			maxHeight,
+			keepAspect
+		};
 		sequence += 1;
 		const mine = sequence;
 		if (!current) {
 			return;
 		}
 		void (async () => {
-			const size = targetSize(
-				{ width: current.width, height: current.height },
-				limitW,
-				limitH,
-				aspect
-			);
 			const element = await loadElement(current.url);
-			if (!element || size.width > MAX_DIMENSION || size.height > MAX_DIMENSION) {
-				if (mine === sequence) {
-					conversion = { kind: 'error' };
-				}
-				return;
-			}
-			const canvas = document.createElement('canvas');
-			canvas.width = size.width;
-			canvas.height = size.height;
-			const context = canvas.getContext('2d');
-			if (!context) {
-				if (mine === sequence) {
-					conversion = { kind: 'error' };
-				}
-				return;
-			}
-			if (chosen === 'image/jpeg') {
-				context.fillStyle = '#ffffff';
-				context.fillRect(0, 0, size.width, size.height);
-			}
-			context.drawImage(element, 0, 0, size.width, size.height);
-			const blob = await canvasToBlob(canvas, chosen, chosen === 'image/png' ? undefined : q);
 			if (mine !== sequence) {
 				return;
 			}
-			if (!blob) {
-				conversion = { kind: 'error' };
-				return;
-			}
-			const bytes = new Uint8Array(await blob.arrayBuffer());
+			const encoded = element === undefined ? undefined : await encodeElement(element, settings);
 			if (mine !== sequence) {
 				return;
 			}
 			if (conversion.kind === 'done') {
 				URL.revokeObjectURL(conversion.url);
 			}
+			if (encoded === undefined) {
+				conversion = { kind: 'error' };
+				return;
+			}
 			conversion = {
 				kind: 'done',
-				bytes,
-				mime: blob.type,
-				width: size.width,
-				height: size.height,
-				url: URL.createObjectURL(blob)
+				bytes: encoded.bytes,
+				mime: encoded.blob.type,
+				width: encoded.width,
+				height: encoded.height,
+				url: URL.createObjectURL(encoded.blob)
 			};
 		})();
 	});
@@ -685,6 +746,149 @@
 		const leaf = loaded.name.split('/').pop();
 		const filename = leaf === undefined || leaf === '' ? 'image' : leaf;
 		downloadBytes(`${baseName(filename)}.${extensionFor(conversion.mime)}`, conversion.bytes);
+	}
+
+	function savedFill(saved: number): string {
+		if (saved > 0) {
+			return `${Math.min(100, saved)}%`;
+		}
+		if (saved < 0) {
+			return '100%';
+		}
+		return '0%';
+	}
+
+	function batchHeadline(summary: BatchSummary): string {
+		if (summary.savedBytes > 0) {
+			return t('image.batchSaved', { amount: formatBytes(summary.savedBytes) });
+		}
+		if (summary.savedBytes < 0) {
+			return t('image.batchLarger', { amount: formatBytes(-summary.savedBytes) });
+		}
+		return t('image.batchSame');
+	}
+
+	function batchLine(summary: BatchSummary): string {
+		const before = formatBytes(summary.originalBytes);
+		const after = formatBytes(summary.resultBytes);
+		if (summary.converted === 1) {
+			return t('image.batchLineOne', { before, after });
+		}
+		return t('image.batchLine', { count: summary.converted, before, after });
+	}
+
+	function onApplyAll(event: Event & { currentTarget: HTMLInputElement }): void {
+		applyAll = event.currentTarget.checked;
+		if (!applyAll && batchJob.type === 'running') {
+			batchToken += 1;
+			batchJob = { type: 'idle' };
+		}
+	}
+
+	async function convertQueued(
+		item: QueuedImage,
+		settings: EncodeSettings
+	): Promise<
+		| { ok: true; originalName: string; originalBytes: number; bytes: Uint8Array; mime: string }
+		| { ok: false; originalName: string; originalBytes: number }
+	> {
+		let url: string | undefined;
+		try {
+			const bytes = new Uint8Array(await item.file.arrayBuffer());
+			url = URL.createObjectURL(new Blob([bytes], { type: item.file.type }));
+			const element = await loadElement(url);
+			if (!element) {
+				return { ok: false, originalName: item.name, originalBytes: bytes.length };
+			}
+			const encoded = await encodeElement(element, settings);
+			if (encoded === undefined) {
+				return { ok: false, originalName: item.name, originalBytes: bytes.length };
+			}
+			const mime = encoded.blob.type.startsWith('image/') ? encoded.blob.type : settings.format;
+			return {
+				ok: true,
+				originalName: item.name,
+				originalBytes: bytes.length,
+				bytes: encoded.bytes,
+				mime
+			};
+		} catch {
+			return { ok: false, originalName: item.name, originalBytes: item.file.size };
+		} finally {
+			if (url !== undefined) {
+				URL.revokeObjectURL(url);
+			}
+		}
+	}
+
+	async function revealReport(token: number, next: BatchJob): Promise<void> {
+		if (token !== batchToken) {
+			return;
+		}
+		batchJob = next;
+		await tick();
+		if (token !== batchToken) {
+			return;
+		}
+		document.getElementById('image-batch-report')?.scrollIntoView({ block: 'nearest' });
+	}
+
+	async function downloadAll(): Promise<void> {
+		if (batch.kind !== 'ready' || batch.items.length < 2 || !applyAll || batchJob.type === 'running') {
+			return;
+		}
+		const token = ++batchToken;
+		const items = batch.items;
+		const settings: EncodeSettings = { format, quality, maxWidth, maxHeight, keepAspect };
+		batchJob = { type: 'running', done: 0, total: items.length };
+		const metrics: BatchMetricInput[] = [];
+		const files: { name: string; bytes: Uint8Array }[] = [];
+		const taken = new Set<string>();
+		for (let index = 0; index < items.length; index += 1) {
+			if (token !== batchToken) {
+				return;
+			}
+			const item = items[index];
+			if (item === undefined) {
+				continue;
+			}
+			const converted = await convertQueued(item, settings);
+			if (token !== batchToken) {
+				return;
+			}
+			if (!converted.ok) {
+				metrics.push({
+					ok: false,
+					name: converted.originalName,
+					originalBytes: converted.originalBytes
+				});
+			} else {
+				const name = outputFileName(converted.originalName, converted.mime, taken);
+				metrics.push({
+					ok: true,
+					name,
+					originalBytes: converted.originalBytes,
+					resultBytes: converted.bytes.length
+				});
+				files.push({ name, bytes: converted.bytes });
+			}
+			batchJob = { type: 'running', done: index + 1, total: items.length };
+		}
+		if (token !== batchToken) {
+			return;
+		}
+		const summary = summarizeBatch(metrics);
+		if (summary.converted === 0) {
+			batchJob = { type: 'failed' };
+			return;
+		}
+		const zip = buildStoredZip(files);
+		if (zip === undefined) {
+			await revealReport(token, { type: 'too-big', summary });
+			return;
+		}
+		downloadBytes(t('image.batchZip'), zip);
+		await revealReport(token, { type: 'done', summary });
 	}
 </script>
 
@@ -770,179 +974,215 @@
 		<Notice tone="error">{intakeMessage(source.reason)}</Notice>
 	{/if}
 
-	{#if loaded}
-		<div class="panel">
-			<div class="preview">
-				<img src={loaded.url} alt={t('image.previewAlt')} />
-			</div>
-			<ul class="results">
-				<li>
-					<span class="results-label">{t('image.name')}</span>
-					<code class="results-value">{loaded.name}</code>
-				</li>
-				<li>
-					<span class="results-label">{t('image.type')}</span>
-					<code class="results-value">{loaded.mime ?? (loaded.declaredType || t('image.typeUnknown'))}</code>
-				</li>
-				<li>
-					<span class="results-label">{t('image.dimensions')}</span>
-					<code class="results-value">{loaded.width} × {loaded.height}</code>
-				</li>
-				<li>
-					<span class="results-label">{t('image.size')}</span>
-					<code class="results-value">{formatBytes(loaded.bytes.length)} ({loaded.bytes.length} B)</code>
-				</li>
-			</ul>
-			{#if mismatch}
-				<Notice tone="info">{t('image.typeMismatch', mismatch)}</Notice>
-			{/if}
-		</div>
-
-		<div class="panel">
-			<div class="panel-head"><span>{t('image.outputs')}</span></div>
-			{#each outputs as output (output.id)}
-				<div class="field">
-					<div class="panel-head">
-						<label for={output.id}>{output.label}</label>
-						<CopyButton value={output.value} />
-					</div>
-					{#if output.value.length > SHOW_LIMIT}
-						<p class="small-text muted" id={output.id}>
-							{t('image.tooBigToShow', { chars: output.value.length })}
-						</p>
-					{:else}
-						<textarea
-							id={output.id}
-							class="area mono"
-							readonly
-							rows="3"
-							value={output.value}
-							spellcheck="false"
-						></textarea>
-					{/if}
-				</div>
-			{/each}
-		</div>
-
-		<div class="panel">
-			<div class="panel-head"><span>{t('image.convert')}</span></div>
-			<div class="fields">
-				<div class="field">
-					<label for="image-format">{t('image.format')}</label>
-					<select id="image-format" class="input" value={format} onchange={onFormat}>
-						{#each supported as item (item)}
-							<option value={item}>{extensionFor(item).toUpperCase()}</option>
-						{/each}
-					</select>
-				</div>
-				<div class="field">
-					<label for="image-quality">
-						{format === 'image/png' ? t('image.qualityNa') : t('image.quality', { value: quality })}
-					</label>
-					<input
-						id="image-quality"
-						class="range"
-						type="range"
-						min="1"
-						max="100"
-						bind:value={quality}
-						disabled={format === 'image/png'}
-					/>
-				</div>
-				<div class="field">
-					<label for="image-maxw">{t('image.maxWidth')}</label>
-					<input
-						id="image-maxw"
-						class="input"
-						type="number"
-						min="1"
-						max={MAX_DIMENSION}
-						inputmode="numeric"
-						placeholder={String(loaded.width)}
-						oninput={(event) => (maxWidth = parseLimit(event))}
-					/>
-				</div>
-				<div class="field">
-					<label for="image-maxh">{t('image.maxHeight')}</label>
-					<input
-						id="image-maxh"
-						class="input"
-						type="number"
-						min="1"
-						max={MAX_DIMENSION}
-						inputmode="numeric"
-						placeholder={String(loaded.height)}
-						oninput={(event) => (maxHeight = parseLimit(event))}
-					/>
-				</div>
-			</div>
-			<label class="check">
-				<input type="checkbox" bind:checked={keepAspect} />
-				<span>{t('image.keepAspect')}</span>
-			</label>
-			<p class="small-text muted">{t('image.limitHint')}</p>
-			{#if unsupported.length > 0}
-				<Notice tone="info">
-					{t('image.fallback', {
-						formats: unsupported.map((item) => extensionFor(item).toUpperCase()).join(', ')
-					})}
-				</Notice>
-			{/if}
-			{#if format === 'image/jpeg'}
-				<p class="small-text muted">{t('image.transparencyNote')}</p>
-			{/if}
-			<Notice tone="info">{t('image.exifNote')}</Notice>
-		</div>
-	{/if}
-
 	{#snippet browserVariance()}
 		<Notice tone="info">{t('image.browserVariance')}</Notice>
 	{/snippet}
 
 	{#if loaded}
-		{@render browserVariance()}
-
-		<div class="panel">
-			<div class="panel-head">
-				<span>{t('image.resultTitle')}</span>
-				<button
-					type="button"
-					class="btn small primary"
-					onclick={downloadResult}
-					disabled={conversion.kind !== 'done'}
-				>
-					{t('image.download')}
-				</button>
-			</div>
-			{#if conversion.kind === 'done'}
-				{@const delta = percentSaved(loaded.bytes.length, conversion.bytes.length)}
-				{#if conversion.mime !== format}
-					<Notice tone="error">{t('image.fallbackResult', { actual: conversion.mime })}</Notice>
-				{/if}
-				<div class="preview">
-					<img src={conversion.url} alt={t('image.previewAlt')} />
+		<div class="compare">
+			<section class="panel" aria-label={t('image.original')}>
+				<div class="panel-head compare-head"><span>{t('image.original')}</span></div>
+				<div class="preview compare-preview">
+					<img src={loaded.url} alt={t('image.previewAlt')} />
 				</div>
 				<ul class="results">
 					<li>
-						<span class="results-label">{t('image.resultSize')}</span>
-						<code class="results-value">{formatBytes(conversion.bytes.length)}</code>
+						<span class="results-label">{t('image.name')}</span>
+						<code class="results-value">{loaded.name}</code>
 					</li>
 					<li>
-						<span class="results-label">{t('image.resultDims')}</span>
-						<code class="results-value">{conversion.width} × {conversion.height}</code>
+						<span class="results-label">{t('image.type')}</span>
+						<code class="results-value">{loaded.mime ?? (loaded.declaredType || t('image.typeUnknown'))}</code>
 					</li>
 					<li>
-						<span class="results-label">{t('image.saved')}</span>
-						<code class="results-value">{formatPercent(delta)}</code>
+						<span class="results-label">{t('image.dimensions')}</span>
+						<code class="results-value">{loaded.width} × {loaded.height}</code>
+					</li>
+					<li>
+						<span class="results-label">{t('image.size')}</span>
+						<code class="results-value">{formatBytes(loaded.bytes.length)} ({loaded.bytes.length} B)</code>
 					</li>
 				</ul>
-				{#if delta < 0}
-					<Notice tone="info">{t('image.larger')}</Notice>
+				{#if mismatch}
+					<Notice tone="info">{t('image.typeMismatch', mismatch)}</Notice>
 				{/if}
-			{:else if conversion.kind === 'error'}
-				<Notice tone="error">{t('image.errConvert')}</Notice>
-			{:else}
-				<Notice tone="info">{t('image.converting')}</Notice>
+			</section>
+
+			<section class="panel" aria-label={t('image.resultTitle')}>
+				<div class="panel-head compare-head">
+					<span>{t('image.resultTitle')}</span>
+					<span class="compare-actions">
+						{#if resultDelta !== undefined}
+							<span class={['pill', { bad: resultDelta < 0 }]}>{formatPercent(resultDelta)}</span>
+						{/if}
+						<button
+							type="button"
+							class="btn small primary"
+							onclick={downloadResult}
+							disabled={conversion.kind !== 'done'}
+						>
+							{t('image.download')}
+						</button>
+					</span>
+				</div>
+				<div class="preview compare-preview">
+					{#if conversion.kind === 'done'}
+						<img src={conversion.url} alt={t('image.resultAlt')} />
+					{:else if conversion.kind === 'error'}
+						<Notice tone="error">{t('image.errConvert')}</Notice>
+					{:else}
+						<Notice tone="info">{t('image.converting')}</Notice>
+					{/if}
+				</div>
+				{#if conversion.kind === 'done'}
+					{#if conversion.mime !== format}
+						<Notice tone="error">{t('image.fallbackResult', { actual: conversion.mime })}</Notice>
+					{/if}
+					<ul class="results">
+						<li>
+							<span class="results-label">{t('image.resultSize')}</span>
+							<code class="results-value">{formatBytes(conversion.bytes.length)}</code>
+						</li>
+						<li>
+							<span class="results-label">{t('image.resultDims')}</span>
+							<code class="results-value">{conversion.width} × {conversion.height}</code>
+						</li>
+						<li>
+							<span class="results-label">{t('image.saved')}</span>
+							<code class="results-value">{formatPercent(resultDelta ?? 0)}</code>
+						</li>
+					</ul>
+					{#if resultDelta !== undefined && resultDelta < 0}
+						<Notice tone="info">{t('image.larger')}</Notice>
+					{/if}
+				{/if}
+			</section>
+		</div>
+
+		{@render browserVariance()}
+
+		<div class="panel work-tabs">
+			<Segmented name="image-panel" legend={t('image.panels')} options={workTabs} bind:value={workTab} />
+			{#if workTab === 'file'}
+				<div class="panel-head"><span>{t('image.outputs')}</span></div>
+				{#each outputs as output (output.id)}
+					<div class="field">
+						<div class="panel-head">
+							<label for={output.id}>{output.label}</label>
+							<CopyButton value={output.value} />
+						</div>
+						{#if output.value.length > SHOW_LIMIT}
+							<p class="small-text muted" id={output.id}>
+								{t('image.tooBigToShow', { chars: output.value.length })}
+							</p>
+						{:else}
+							<textarea
+								id={output.id}
+								class="area mono"
+								readonly
+								rows="3"
+								value={output.value}
+								spellcheck="false"
+							></textarea>
+						{/if}
+					</div>
+				{/each}
+			{/if}
+			{#if workTab === 'convert'}
+				<div class="panel-head"><span>{t('image.convert')}</span></div>
+				<div class="fields">
+					<div class="field">
+						<label for="image-format">{t('image.format')}</label>
+						<select id="image-format" class="input" value={format} onchange={onFormat}>
+							{#each supported as item (item)}
+								<option value={item}>{extensionFor(item).toUpperCase()}</option>
+							{/each}
+						</select>
+					</div>
+					<div class="field">
+						<label for="image-quality">
+							{format === 'image/png' ? t('image.qualityNa') : t('image.quality', { value: quality })}
+						</label>
+						<input
+							id="image-quality"
+							class="range"
+							type="range"
+							min="1"
+							max="100"
+							bind:value={quality}
+							disabled={format === 'image/png'}
+						/>
+					</div>
+					<div class="field">
+						<label for="image-maxw">{t('image.maxWidth')}</label>
+						<input
+							id="image-maxw"
+							class="input"
+							type="number"
+							min="1"
+							max={MAX_DIMENSION}
+							inputmode="numeric"
+							placeholder={String(loaded.width)}
+							oninput={(event) => (maxWidth = parseLimit(event))}
+						/>
+					</div>
+					<div class="field">
+						<label for="image-maxh">{t('image.maxHeight')}</label>
+						<input
+							id="image-maxh"
+							class="input"
+							type="number"
+							min="1"
+							max={MAX_DIMENSION}
+							inputmode="numeric"
+							placeholder={String(loaded.height)}
+							oninput={(event) => (maxHeight = parseLimit(event))}
+						/>
+					</div>
+				</div>
+				<label class="check">
+					<input type="checkbox" bind:checked={keepAspect} />
+					<span>{t('image.keepAspect')}</span>
+				</label>
+				<p class="small-text muted">{t('image.limitHint')}</p>
+				{#if queue !== undefined && queue.items.length > 1}
+					<label class="check batch-option">
+						<input id="image-apply-all" type="checkbox" checked={applyAll} onchange={onApplyAll} />
+						<span>{t('image.applyAll', { count: queue.items.length })}</span>
+					</label>
+					{#if applyAll}
+						<p class="small-text muted">{t('image.applyAllHint')}</p>
+						<button
+							id="image-download-all"
+							type="button"
+							class="btn primary batch-download"
+							onclick={() => void downloadAll()}
+							disabled={batchJob.type === 'running'}
+							aria-busy={batchJob.type === 'running'}
+						>
+							{t('image.downloadAll')}
+						</button>
+						{#if batchJob.type === 'running'}
+							<Notice tone="info">
+								{t('image.downloadingAll', { current: batchJob.done, total: batchJob.total })}
+							</Notice>
+						{/if}
+						{#if batchJob.type === 'failed'}
+							<Notice tone="error">{t('image.batchNone')}</Notice>
+						{/if}
+					{/if}
+				{/if}
+				{#if unsupported.length > 0}
+					<Notice tone="info">
+						{t('image.fallback', {
+							formats: unsupported.map((item) => extensionFor(item).toUpperCase()).join(', ')
+						})}
+					</Notice>
+				{/if}
+				{#if format === 'image/jpeg'}
+					<p class="small-text muted">{t('image.transparencyNote')}</p>
+				{/if}
+				<Notice tone="info">{t('image.exifNote')}</Notice>
 			{/if}
 		</div>
 	{:else}
@@ -950,6 +1190,50 @@
 		{#if source.kind === 'busy'}
 			<Notice tone="info">{t('image.converting')}</Notice>
 		{/if}
+	{/if}
+
+	{#if batchJob.type === 'done' || batchJob.type === 'too-big'}
+		{@const summary = batchJob.summary}
+		<section id="image-batch-report" class="panel" aria-live="polite" aria-label={t('image.batchTitle')}>
+			<div class="panel-head"><span>{t('image.batchTitle')}</span></div>
+			<p class={['savings-percent', { grew: summary.saved < 0 }]}>{formatPercent(summary.saved)}</p>
+			<p>{batchHeadline(summary)}</p>
+			<p class="small-text muted">{batchLine(summary)}</p>
+			<div class={['savings-bar', { grew: summary.saved < 0 }]} aria-hidden="true">
+				<span style:width={savedFill(summary.saved)}></span>
+			</div>
+			{#if batchJob.type === 'too-big'}
+				<Notice tone="error">{t('image.batchTooBig')}</Notice>
+			{/if}
+			{#if summary.failed === 1}
+				<Notice tone="info">{t('image.batchFailedOne')}</Notice>
+			{:else if summary.failed > 1}
+				<Notice tone="info">{t('image.batchFailed', { count: summary.failed })}</Notice>
+			{/if}
+			<ul class="savings-list">
+				{#each summary.items as item (item.id)}
+					<li>
+						{#if item.ok}
+							<div class="savings-row">
+								<span class="savings-name">{item.name}</span>
+								<span class={['pill', { bad: item.saved < 0 }]}>{formatPercent(item.saved)}</span>
+							</div>
+							<p class="small-text muted">
+								{t('image.batchSizes', {
+									before: formatBytes(item.originalBytes),
+									after: formatBytes(item.resultBytes)
+								})}
+							</p>
+						{:else}
+							<div class="savings-row">
+								<span class="savings-name">{item.name}</span>
+								<span class="pill bad">{t('image.batchItemFailed')}</span>
+							</div>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+		</section>
 	{/if}
 </div>
 
@@ -995,5 +1279,154 @@
 		max-width: 100%;
 		max-height: 320px;
 		object-fit: contain;
+	}
+
+	.compare {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 12px;
+		align-items: start;
+	}
+
+	.compare-head {
+		flex-wrap: wrap;
+		align-items: flex-start;
+	}
+
+	.compare-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 8px;
+	}
+
+	.compare-preview {
+		display: grid;
+		place-items: center;
+		min-height: 180px;
+	}
+
+	.compare-preview img {
+		max-height: 240px;
+	}
+
+	.compare .results li {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.work-tabs :global(.seg legend) {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		margin: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
+	.work-tabs :global(.seg-track) {
+		display: flex;
+		width: 100%;
+	}
+
+	.work-tabs :global(.seg-track label) {
+		flex: 1 1 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		min-height: 44px;
+		text-align: center;
+	}
+
+	@media (max-width: 720px) {
+		.compare {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.compare-preview {
+			min-height: 140px;
+		}
+
+		.compare-preview img {
+			max-height: 220px;
+		}
+	}
+
+	.batch-option {
+		display: flex;
+		align-items: flex-start;
+		max-width: 40rem;
+	}
+
+	.batch-option span {
+		overflow-wrap: anywhere;
+	}
+
+	.batch-download {
+		align-self: flex-start;
+		min-height: 44px;
+	}
+
+	.savings-percent {
+		margin: 0;
+		font-family: var(--font-mono);
+		font-size: clamp(2rem, 1.4rem + 2vw, 2.75rem);
+		font-weight: 700;
+		letter-spacing: -0.03em;
+		line-height: 1;
+		color: var(--ok);
+	}
+
+	.savings-percent.grew {
+		color: var(--bad);
+	}
+
+	.savings-bar {
+		height: 10px;
+		border-radius: 999px;
+		background: var(--line);
+		overflow: hidden;
+	}
+
+	.savings-bar > span {
+		display: block;
+		height: 100%;
+		background: var(--ok);
+	}
+
+	.savings-bar.grew > span {
+		background: var(--bad);
+	}
+
+	.savings-list {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+
+	.savings-list li {
+		display: grid;
+		gap: 4px;
+		padding: 12px 0;
+		border-top: 1px solid var(--line);
+		min-width: 0;
+	}
+
+	.savings-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 8px 12px;
+		min-width: 0;
+	}
+
+	.savings-name {
+		font-family: var(--font-mono);
+		font-size: 0.92rem;
+		overflow-wrap: anywhere;
+		min-width: 0;
 	}
 </style>

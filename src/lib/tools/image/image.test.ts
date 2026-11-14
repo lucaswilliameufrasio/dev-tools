@@ -2,16 +2,19 @@ import { describe, expect, it } from 'vitest';
 import {
 	baseName,
 	buildDataUri,
+	buildStoredZip,
 	cssSnippet,
 	extensionFor,
 	formatPercent,
 	imgSnippet,
+	outputFileName,
 	parseDataUri,
 	isZipFile,
 	looksLikeImage,
 	readZipImages,
 	percentSaved,
 	sniffMime,
+	summarizeBatch,
 	targetSize
 } from './image';
 import { deflateRawSync } from 'node:zlib';
@@ -246,6 +249,69 @@ describe('readZipImages', () => {
 		expect(await readZipImages(new Uint8Array([1, 2, 3]), 10)).toEqual({ ok: false, reason: 'invalid' });
 		const exotic = zipBytes([{ name: 'a.png', data: png, method: 12 }]);
 		expect(await readZipImages(exotic, 10)).toEqual({ ok: false, reason: 'unsupported' });
+	});
+});
+
+describe('batch names and savings', () => {
+	it('flattens paths and keeps download names unique', () => {
+		const taken = new Set<string>();
+		expect(outputFileName('pasta/foto.final.png', 'image/webp', taken)).toBe('foto.final.webp');
+		expect(outputFileName('outra/foto.final.png', 'image/webp', taken)).toBe('foto.final-2.webp');
+		expect(outputFileName('Foto.Final.PNG', 'image/jpeg', taken)).toBe('Foto.Final.jpg');
+		expect(outputFileName('../ação.png', 'image/png', taken)).toBe('ação.png');
+		expect(outputFileName('.', 'image/png', taken)).toBe('image.png');
+	});
+
+	it('summarizes converted images and leaves failures out of the total', () => {
+		const summary = summarizeBatch([
+			{ ok: true, name: 'a.webp', originalBytes: 1000, resultBytes: 250 },
+			{ ok: false, name: 'quebrada.png', originalBytes: 80 },
+			{ ok: true, name: 'b.webp', originalBytes: 1000, resultBytes: 1500 }
+		]);
+		expect(summary.converted).toBe(2);
+		expect(summary.failed).toBe(1);
+		expect(summary.originalBytes).toBe(2000);
+		expect(summary.resultBytes).toBe(1750);
+		expect(summary.savedBytes).toBe(250);
+		expect(summary.saved).toBe(12.5);
+		expect(summary.items[0]).toMatchObject({ ok: true, saved: 75 });
+		expect(summary.items[1]).toMatchObject({ ok: false, name: 'quebrada.png' });
+		expect(summary.items[2]).toMatchObject({ ok: true, saved: -50 });
+	});
+
+	it('reports no savings when nothing was converted', () => {
+		expect(summarizeBatch([])).toMatchObject({
+			converted: 0,
+			failed: 0,
+			originalBytes: 0,
+			resultBytes: 0,
+			savedBytes: 0,
+			saved: 0
+		});
+	});
+});
+
+describe('buildStoredZip', () => {
+	it('round-trips stored images, including a unicode name', async () => {
+		const zip = buildStoredZip([
+			{ name: 'b.png', bytes: png },
+			{ name: 'ação.png', bytes: png }
+		]);
+		expect(zip).toBeDefined();
+		if (zip === undefined) {
+			return;
+		}
+		const read = await readZipImages(zip, 10);
+		expect(read.ok).toBe(true);
+		if (read.ok) {
+			expect(read.images.map((image) => image.name)).toEqual(['ação.png', 'b.png']);
+			expect(read.images[0]?.bytes).toEqual(png);
+		}
+	});
+
+	it('refuses an empty name or an archive over the limit', () => {
+		expect(buildStoredZip([{ name: '', bytes: png }])).toBeUndefined();
+		expect(buildStoredZip([{ name: 'a.png', bytes: png }], 10)).toBeUndefined();
 	});
 });
 

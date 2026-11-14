@@ -175,6 +175,9 @@ test('image: walks several files and a zip one at a time', async ({ page }) => {
 	]);
 	await expect(page.locator('#image-queue')).toContainText('1 of 2');
 	await expect(page.locator('#image-queue')).toContainText('a.png');
+	await expect(page.locator('#image-apply-all')).toBeVisible();
+	await expect(page.locator('#image-download-all')).toHaveCount(0);
+	await chooseMode(page, 'Outputs');
 	await expect(page.locator('textarea').first()).toHaveValue(/^data:image\/png;base64,/);
 	await page.locator('#image-next').click();
 	await expect(page.locator('#image-queue')).toContainText('2 of 2');
@@ -191,6 +194,33 @@ test('image: walks several files and a zip one at a time', async ({ page }) => {
 	await expect(page.locator('textarea').first()).toHaveValue(/^data:image\/png;base64,/);
 });
 
+test('image: applies one configuration to every file and reports the savings', async ({ page }) => {
+	const png = Buffer.from(
+		'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+		'base64'
+	);
+	await open(page, '/image');
+	await page.locator('input[type="file"]').setInputFiles([
+		{ name: 'a.png', mimeType: 'image/png', buffer: png },
+		{ name: 'b.png', mimeType: 'image/png', buffer: png }
+	]);
+	await chooseMode(page, 'Convert');
+	await page.locator('#image-apply-all').check();
+	await expect(page.locator('#image-download-all')).toBeVisible();
+	await expect(page.locator('#image-format option[value="image/jpeg"]')).toHaveCount(1);
+	await page.locator('#image-format').selectOption('image/jpeg');
+	const downloadPromise = page.waitForEvent('download');
+	await page.locator('#image-download-all').click();
+	const download = await downloadPromise;
+	expect(download.suggestedFilename()).toBe('images.zip');
+	const report = page.locator('#image-batch-report');
+	await expect(report).toBeVisible();
+	await expect(report.locator('.savings-percent')).toContainText('%');
+	await expect(report.locator('.savings-name')).toHaveText([/^a\./, /^b\./]);
+	await expect(report).toContainText('→');
+	await expect(report).toContainText(/You saved|The set grew|The total size did not change/);
+});
+
 test('image: reads a PNG, shows the data URI and converts it', async ({ page }) => {
 	// 1x1 transparent PNG
 	const png = Buffer.from(
@@ -200,8 +230,11 @@ test('image: reads a PNG, shows the data URI and converts it', async ({ page }) 
 	await open(page, '/image');
 	await page.locator('input[type="file"]').setInputFiles({ name: 'dot.png', mimeType: 'image/png', buffer: png });
 	await expect(page.getByText('dot.png').first()).toBeVisible();
+	await expect(page.locator('#image-apply-all')).toHaveCount(0);
+	await chooseMode(page, 'Outputs');
 	await expect(page.locator('textarea').first()).toHaveValue(/^data:image\/png;base64,/);
 	await expect(page.getByText(/vary from browser to browser/)).toBeVisible();
+	await chooseMode(page, 'Convert');
 	await page.locator('#image-format').selectOption('image/jpeg');
 	await expect(page.getByText(/JPEG|jpeg/).first()).toBeVisible();
 });

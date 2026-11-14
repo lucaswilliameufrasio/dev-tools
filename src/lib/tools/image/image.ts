@@ -127,6 +127,86 @@ export function formatPercent(value: number): string {
 	return `${sign}${Math.abs(value).toFixed(1)}%`;
 }
 
+/**
+ * Download name for one converted image. Paths are flattened, and a numeric
+ * suffix keeps names unique even when the archive is opened on a case-insensitive system.
+ */
+export function outputFileName(originalName: string, mime: string, taken: Set<string>): string {
+	const leaf = originalName.replaceAll('\\', '/').split('/').pop() ?? '';
+	const trimmed = leaf.replace(/[\u0000-\u001f]/g, '').trim();
+	const base = baseName(trimmed === '' || trimmed === '.' || trimmed === '..' ? 'image' : trimmed);
+	const stem = base.replace(/[\u0000-\u001f]/g, '').trim();
+	const safeStem = stem === '' ? 'image' : stem;
+	const ext = extensionFor(mime);
+	let candidate = `${safeStem}.${ext}`;
+	let suffix = 2;
+	while (taken.has(candidate.toLowerCase())) {
+		candidate = `${safeStem}-${suffix}.${ext}`;
+		suffix += 1;
+	}
+	taken.add(candidate.toLowerCase());
+	return candidate;
+}
+
+export type BatchMetricInput =
+	| { ok: true; name: string; originalBytes: number; resultBytes: number }
+	| { ok: false; name: string; originalBytes: number };
+
+export type BatchMetric =
+	| { id: string; ok: true; name: string; originalBytes: number; resultBytes: number; saved: number }
+	| { id: string; ok: false; name: string; originalBytes: number };
+
+export type BatchSummary = {
+	converted: number;
+	failed: number;
+	originalBytes: number;
+	resultBytes: number;
+	savedBytes: number;
+	saved: number;
+	items: BatchMetric[];
+};
+
+/** Totals count converted images only. Failed ones stay in the list without changing the savings. */
+export function summarizeBatch(items: BatchMetricInput[]): BatchSummary {
+	const metrics: BatchMetric[] = [];
+	let converted = 0;
+	let failed = 0;
+	let originalBytes = 0;
+	let resultBytes = 0;
+	for (let index = 0; index < items.length; index += 1) {
+		const item = items[index];
+		if (item === undefined) {
+			continue;
+		}
+		const id = `${index}:${item.name}`;
+		if (!item.ok) {
+			failed += 1;
+			metrics.push({ id, ok: false, name: item.name, originalBytes: item.originalBytes });
+			continue;
+		}
+		converted += 1;
+		originalBytes += item.originalBytes;
+		resultBytes += item.resultBytes;
+		metrics.push({
+			id,
+			ok: true,
+			name: item.name,
+			originalBytes: item.originalBytes,
+			resultBytes: item.resultBytes,
+			saved: percentSaved(item.originalBytes, item.resultBytes)
+		});
+	}
+	return {
+		converted,
+		failed,
+		originalBytes,
+		resultBytes,
+		savedBytes: originalBytes - resultBytes,
+		saved: percentSaved(originalBytes, resultBytes),
+		items: metrics
+	};
+}
+
 export function bytesToBase64(bytes: Uint8Array): string {
 	const chunk = 0x8000;
 	let binary = '';
@@ -486,4 +566,113 @@ export async function readZipImages(bytes: Uint8Array, limit: number): Promise<Z
 	}
 	images.sort((left, right) => left.name.localeCompare(right.name));
 	return { ok: true, images, skipped, truncated, oversized };
+}
+
+function crc32(data: Uint8Array): number {
+	let crc = 0xffffffff;
+	for (let index = 0; index < data.length; index += 1) {
+		crc ^= data[index] ?? 0;
+		for (let bit = 0; bit < 8; bit += 1) {
+			const mask = -(crc & 1);
+			crc = (crc >>> 1) ^ (0xedb88320 & mask);
+		}
+	}
+	return (crc ^ 0xffffffff) >>> 0;
+}
+
+function concatBytes(parts: Uint8Array[]): Uint8Array {
+	let length = 0;
+	for (let index = 0; index < parts.length; index += 1) {
+		length += parts[index]?.byteLength ?? 0;
+	}
+	const out = new Uint8Array(length);
+	let cursor = 0;
+	for (let index = 0; index < parts.length; index += 1) {
+		const part = parts[index];
+		if (part === undefined) {
+			continue;
+		}
+		out.set(part, cursor);
+		cursor += part.byteLength;
+	}
+	return out;
+}
+
+/**
+ * ZIP of already-compressed images, stored without a second compression pass.
+ * Returns undefined when a name is unusable or the archive would pass `limit`.
+ */
+export function buildStoredZip(
+	files: { name: string; bytes: Uint8Array }[],
+	limit = MAX_ZIP_BYTES
+): Uint8Array | undefined {
+	const prepared: { name: Uint8Array; bytes: Uint8Array; crc: number }[] = [];
+	let payload = 0;
+	let nameBytes = 0;
+	for (let index = 0; index < files.length; index += 1) {
+		const file = files[index];
+		if (file === undefined) {
+			continue;
+		}
+		const name = new TextEncoder().encode(file.name);
+		if (name.byteLength === 0 || name.byteLength > 0xffff || file.bytes.byteLength > 0xffffffff) {
+			return undefined;
+		}
+		payload += file.bytes.byteLength;
+		nameBytes += name.byteLength;
+		prepared.push({ name, bytes: file.bytes, crc: crc32(file.bytes) });
+	}
+	if (prepared.length > 0xffff) {
+		return undefined;
+	}
+	const total = payload + prepared.length * (30 + 46) + nameBytes * 2 + 22;
+	if (total > limit || total > 0xffffffff) {
+		return undefined;
+	}
+	const locals: Uint8Array[] = [];
+	const centrals: Uint8Array[] = [];
+	let offset = 0;
+	let directory = 0;
+	for (let index = 0; index < prepared.length; index += 1) {
+		const entry = prepared[index];
+		if (entry === undefined) {
+			continue;
+		}
+		const local = new Uint8Array(30 + entry.name.byteLength);
+		const localView = new DataView(local.buffer);
+		localView.setUint32(0, 0x04034b50, true);
+		localView.setUint16(4, 20, true);
+		localView.setUint16(6, 0x800, true);
+		localView.setUint16(8, 0, true);
+		localView.setUint32(14, entry.crc, true);
+		localView.setUint32(18, entry.bytes.byteLength, true);
+		localView.setUint32(22, entry.bytes.byteLength, true);
+		localView.setUint16(26, entry.name.byteLength, true);
+		local.set(entry.name, 30);
+		const central = new Uint8Array(46 + entry.name.byteLength);
+		const centralView = new DataView(central.buffer);
+		centralView.setUint32(0, 0x02014b50, true);
+		centralView.setUint16(4, 20, true);
+		centralView.setUint16(6, 20, true);
+		centralView.setUint16(8, 0x800, true);
+		centralView.setUint16(10, 0, true);
+		centralView.setUint32(16, entry.crc, true);
+		centralView.setUint32(20, entry.bytes.byteLength, true);
+		centralView.setUint32(24, entry.bytes.byteLength, true);
+		centralView.setUint16(28, entry.name.byteLength, true);
+		centralView.setUint32(42, offset, true);
+		central.set(entry.name, 46);
+		locals.push(local, entry.bytes);
+		centrals.push(central);
+		offset += local.byteLength + entry.bytes.byteLength;
+		directory += central.byteLength;
+	}
+	const eocd = new Uint8Array(22);
+	const eocdView = new DataView(eocd.buffer);
+	eocdView.setUint32(0, 0x06054b50, true);
+	eocdView.setUint16(8, prepared.length, true);
+	eocdView.setUint16(10, prepared.length, true);
+	eocdView.setUint32(12, directory, true);
+	eocdView.setUint32(16, offset, true);
+	return concatBytes([...locals, ...centrals, eocd]);
 }
