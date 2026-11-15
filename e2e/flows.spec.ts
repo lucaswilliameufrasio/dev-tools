@@ -239,6 +239,169 @@ test('image: reads a PNG, shows the data URI and converts it', async ({ page }) 
 	await expect(page.getByText(/JPEG|jpeg/).first()).toBeVisible();
 });
 
+test('video: explains the size cap and rejects a file that is not a video', async ({ page, browserName }) => {
+	await open(page, '/video');
+	await expect(
+		page.getByText('Up to 50.0 MB and 120 seconds. Source resolution stays within 4K.')
+	).toBeVisible();
+	await expect(page.getByText(/two-minute video takes about two minutes/)).toBeVisible();
+	if (browserName === 'webkit') {
+		await expect(
+			page.getByText('This browser does not generate WebM or MP4, so the video cannot be compressed here.')
+		).toBeVisible();
+		await expect(page.locator('#video-output-format')).toHaveCount(0);
+	} else if (browserName === 'firefox') {
+		await expect(page.locator('#video-output-format')).toHaveText('This browser saves a WebM file (VP8).');
+	} else {
+		await expect(page.locator('#video-output-format')).toHaveText('This browser saves a WebM file (VP9).');
+	}
+	await page.locator('#video-file').setInputFiles({
+		name: 'notes.txt',
+		mimeType: 'text/plain',
+		buffer: Buffer.from('hello')
+	});
+	await expect(page.getByText('This file does not look like a video. Use MP4, WebM, MOV, M4V, MKV or OGV.')).toBeVisible();
+});
+
+test('video: compresses a short clip', async ({ page, browserName }) => {
+	test.skip(browserName !== 'chromium', 'the sample clip is recorded with this browser’s encoder');
+	await open(page, '/video');
+	const bytes = await page.evaluate(async () => {
+		const canvas = document.createElement('canvas');
+		canvas.width = 64;
+		canvas.height = 64;
+		const context = canvas.getContext('2d');
+		if (context === null || typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+			return [];
+		}
+		context.fillStyle = '#336699';
+		context.fillRect(0, 0, 64, 64);
+		const stream = canvas.captureStream(10);
+		const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
+			? 'video/webm;codecs=vp8'
+			: 'video/webm';
+		const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 200_000 });
+		const chunks: Blob[] = [];
+		recorder.addEventListener('dataavailable', (event) => {
+			if (event.data.size > 0) {
+				chunks.push(event.data);
+			}
+		});
+		const stopped = new Promise<void>((resolve) => {
+			recorder.addEventListener('stop', () => {
+				resolve();
+			});
+		});
+		recorder.start();
+		await new Promise((resolve) => {
+			setTimeout(resolve, 500);
+		});
+		recorder.stop();
+		await stopped;
+		for (const track of stream.getTracks()) {
+			track.stop();
+		}
+		const blob = new Blob(chunks, { type: mime });
+		const probe = document.createElement('video');
+		const url = URL.createObjectURL(blob);
+		const duration = await new Promise<number>((resolve) => {
+			probe.addEventListener('loadedmetadata', () => {
+				resolve(probe.duration);
+			});
+			probe.addEventListener('error', () => {
+				resolve(Number.NaN);
+			});
+			probe.src = url;
+		});
+		URL.revokeObjectURL(url);
+		if (!Number.isFinite(duration) || duration <= 0 || duration > 3) {
+			return [];
+		}
+		return Array.from(new Uint8Array(await blob.arrayBuffer()));
+	});
+	expect(bytes.length).toBeGreaterThan(0);
+	await page.locator('#video-file').setInputFiles({
+		name: 'clip.webm',
+		mimeType: 'video/webm',
+		buffer: Buffer.from(bytes)
+	});
+	await expect(page.locator('#video-start')).toBeVisible();
+	await page.locator('#video-start').click();
+	await expect(page.locator('#video-download')).toBeVisible({ timeout: 20_000 });
+	await expect(page.locator('#video-download')).toHaveText('Download WebM');
+	await expect(page.locator('#video-result-format')).toHaveText(/^WebM/);
+	await expect(page.getByText('clip.webm')).toBeVisible();
+});
+
+function toneWav(): Buffer {
+	const rate = 8000;
+	const frames = 800;
+	const dataSize = frames * 2;
+	const buffer = Buffer.alloc(44 + dataSize);
+	buffer.write('RIFF', 0);
+	buffer.writeUInt32LE(36 + dataSize, 4);
+	buffer.write('WAVE', 8);
+	buffer.write('fmt ', 12);
+	buffer.writeUInt32LE(16, 16);
+	buffer.writeUInt16LE(1, 20);
+	buffer.writeUInt16LE(1, 22);
+	buffer.writeUInt32LE(rate, 24);
+	buffer.writeUInt32LE(rate * 2, 28);
+	buffer.writeUInt16LE(2, 32);
+	buffer.writeUInt16LE(16, 34);
+	buffer.write('data', 36);
+	buffer.writeUInt32LE(dataSize, 40);
+	for (let index = 0; index < frames; index += 1) {
+		const sample = Math.round(Math.sin((2 * Math.PI * 440 * index) / rate) * 12000);
+		buffer.writeInt16LE(sample, 44 + index * 2);
+	}
+	return buffer;
+}
+
+test('audio: explains the WAV output and rejects a file that is not audio', async ({ page }) => {
+	await open(page, '/audio');
+	await expect(page.locator('#audio-output-format')).toHaveText(
+		'The result is always a 16-bit PCM WAV file, in every browser.'
+	);
+	await expect(
+		page.getByText('Up to 25.0 MB and 600 seconds. Decoded audio stays within 96.0 MB.')
+	).toBeVisible();
+	await page.locator('#audio-file').setInputFiles({
+		name: 'notes.txt',
+		mimeType: 'text/plain',
+		buffer: Buffer.from('hello')
+	});
+	await expect(
+		page.getByText('This file does not look like audio. Use MP3, WAV, OGG, M4A, AAC, FLAC, Opus or WEBA.')
+	).toBeVisible();
+});
+
+test('audio: trims and exports a wav', async ({ page }) => {
+	await open(page, '/audio');
+	await page.locator('#audio-file').setInputFiles({
+		name: 'clip.wav',
+		mimeType: 'audio/wav',
+		buffer: toneWav()
+	});
+	await expect(page.locator('#audio-apply')).toBeEnabled();
+	await expect(page.locator('#audio-duration')).toHaveText('0.10 s');
+	await page.locator('#audio-end').fill('0.05');
+	await page.locator('#audio-apply').click();
+	await expect(page.locator('#audio-result-duration')).toHaveText('0.05 s');
+	await expect(page.locator('#audio-download')).toHaveText('Download WAV');
+	await expect(page.locator('#audio-result-format')).toHaveText('WAV');
+});
+
+test('video: rejects a video file the browser cannot open', async ({ page }) => {
+	await open(page, '/video');
+	await page.locator('#video-file').setInputFiles({
+		name: 'clip.mp4',
+		mimeType: 'video/mp4',
+		buffer: Buffer.from('not a real video')
+	});
+	await expect(page.getByText('This file could not be opened as a video.')).toBeVisible();
+});
+
 test.describe('converters and generators', () => {
 	test('url encode', async ({ page }) => {
 		await open(page, '/url');

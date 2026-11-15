@@ -25,6 +25,8 @@ export type ToolId =
 	| 'unicode'
 	| 'qr'
 	| 'image'
+	| 'video'
+	| 'audio'
 	| 'lines'
 	| 'cidr'
 	| 'chmod'
@@ -202,6 +204,18 @@ export const TOOLS: ToolDefinition[] = [
 		group: 'convert',
 		glyph: 'img',
 		keywords: ['imagem', 'image', 'data uri', 'base64', 'png', 'jpeg', 'webp', 'comprimir', 'compress']
+	},
+	{
+		id: 'video',
+		group: 'convert',
+		glyph: 'vid',
+		keywords: ['video', 'vídeo', 'mp4', 'webm', 'mov', 'comprimir', 'compress', 'bitrate']
+	},
+	{
+		id: 'audio',
+		group: 'convert',
+		glyph: 'wav',
+		keywords: ['audio', 'áudio', 'wav', 'mp3', 'trim', 'corte', 'normalizar', 'normalize', 'volume', 'fade']
 	},
 	{
 		id: 'lines',

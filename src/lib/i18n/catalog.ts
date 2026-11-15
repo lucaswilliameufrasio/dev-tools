@@ -13,6 +13,8 @@ import { messages as escape } from '../tools/escape/messages.js';
 import { messages as unicode } from '../tools/unicode/messages.js';
 import { messages as qr } from '../tools/qr/messages.js';
 import { messages as image } from '../tools/image/messages.js';
+import { messages as video } from '../tools/video/messages.js';
+import { messages as audio } from '../tools/audio/messages.js';
 import { messages as lines } from '../tools/lines/messages.js';
 import { messages as cidr } from '../tools/cidr/messages.js';
 import { messages as chmod } from '../tools/chmod/messages.js';
@@ -32,6 +34,8 @@ export type ExtraKey = keyof (typeof jwt.pt &
 	typeof unicode.pt &
 	typeof qr.pt &
 	typeof image.pt &
+	typeof video.pt &
+	typeof audio.pt &
 	typeof lines.pt &
 	typeof cidr.pt &
 	typeof chmod.pt &
@@ -52,6 +56,8 @@ export const extraPt: Record<ExtraKey, string> = {
 	...unicode.pt,
 	...qr.pt,
 	...image.pt,
+	...video.pt,
+	...audio.pt,
 	...lines.pt,
 	...cidr.pt,
 	...chmod.pt,
@@ -73,6 +79,8 @@ export const extraEn: Record<ExtraKey, string> = {
 	...unicode.en,
 	...qr.en,
 	...image.en,
+	...video.en,
+	...audio.en,
 	...lines.en,
 	...cidr.en,
 	...chmod.en,
