@@ -1,10 +1,13 @@
 <script lang="ts">
-	import { onDestroy, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { formatBytes } from '#lib/download.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { theme } from '#lib/theme.svelte.js';
+	import { codecSupport, pendingCodecs, type CodecView } from '#lib/tools/codecSupport.js';
 	import Notice from '#lib/ui/Notice.svelte';
 	import {
+		AUDIO_INPUT_CODECS,
+		AUDIO_OUTPUT,
 		MAX_AUDIO_BYTES,
 		MAX_DURATION_SECONDS,
 		MAX_PCM_BYTES,
@@ -50,6 +53,10 @@
 	let normalize = $state(false);
 	let fadeInSeconds = $state(0);
 	let fadeOutSeconds = $state(0);
+	let inputCodecs = $state<CodecView[]>(pendingCodecs(AUDIO_INPUT_CODECS));
+	const outputCodecs: CodecView[] = [
+		{ id: AUDIO_OUTPUT.id, label: AUDIO_OUTPUT.label, accepted: true, chosen: true }
+	];
 	let peaks = $state.raw<number[]>([]);
 	let canvasEl = $state<HTMLCanvasElement | undefined>(undefined);
 	let waveWidth = $state(0);
@@ -65,6 +72,27 @@
 			: undefined
 	);
 	const busy = $derived(phase.type === 'rendering');
+
+	onMount(() => {
+		const probe = document.createElement('audio');
+		inputCodecs = codecSupport(AUDIO_INPUT_CODECS, (mime) => {
+			const value = probe.canPlayType(mime);
+			return value === 'probably' || value === 'maybe';
+		});
+	});
+
+	function codecStatus(codec: CodecView): string {
+		if (codec.accepted === undefined) {
+			return codec.label;
+		}
+		if (codec.chosen) {
+			return `${codec.label}, ${t('audio.codecChosen')}`;
+		}
+		if (codec.accepted) {
+			return `${codec.label}, ${t('audio.codecYes')}`;
+		}
+		return `${codec.label}, ${t('audio.codecNo')}`;
+	}
 
 	$effect(() => {
 		const canvas = canvasEl;
@@ -410,6 +438,25 @@
 	}
 </script>
 
+{#snippet codecs(id: string, label: string, items: CodecView[])}
+	<div {id} class="codecs" role="group" aria-label={label}>
+		<span class="codecs-label" aria-hidden="true">{label}</span>
+		<ul>
+			{#each items as codec (codec.id)}
+				<li
+					class={['codec', { on: codec.accepted === true, chosen: codec.chosen }]}
+					data-codec={codec.id}
+					data-accepted={codec.accepted === undefined ? 'pending' : codec.accepted ? 'yes' : 'no'}
+					data-chosen={codec.chosen ? 'yes' : 'no'}
+					aria-label={codecStatus(codec)}
+				>
+					{codec.label}
+				</li>
+			{/each}
+		</ul>
+	</div>
+{/snippet}
+
 <div class="stack">
 	<div class="panel">
 		<div class="panel-head">
@@ -451,7 +498,9 @@
 				memory: formatBytes(MAX_PCM_BYTES)
 			})}
 		</p>
-		<p id="audio-output-format" class="small-text">{t('audio.wav')}</p>
+		{@render codecs('audio-input-codecs', t('audio.input'), inputCodecs)}
+		{@render codecs('audio-output-codecs', t('audio.output'), outputCodecs)}
+		<p class="small-text muted">{t('audio.outputHint')}</p>
 	</div>
 
 	{#if notice === 'only-first'}

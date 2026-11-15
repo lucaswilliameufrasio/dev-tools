@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { codecSupport, markChosen } from '../codecSupport';
 import {
 	MAX_DURATION_SECONDS,
 	MAX_SOURCE_PIXELS,
@@ -13,6 +14,7 @@ import {
 	formatClock,
 	formatPercent,
 	outputFileName,
+	VIDEO_OUTPUT_CODECS,
 	outputFormat,
 	percentSaved,
 	targetBitrate
@@ -137,6 +139,12 @@ describe('recorder names', () => {
 		expect(outputFileName('pasta/My Clip.MP4', 'webm')).toBe('My Clip.webm');
 		expect(outputFileName('', 'mp4')).toBe('video.mp4');
 		expect(outputFileName('..', 'webm')).toBe('video.webm');
+		const supported = new Set(['video/webm;codecs=vp8', 'video/webm']);
+		const chosen = markChosen(codecSupport(VIDEO_OUTPUT_CODECS, (mime) => supported.has(mime))).find(
+			(codec) => codec.chosen
+		);
+		expect(chosen?.id).toBe('vp8');
+		expect(chooseRecorderMime((mime) => supported.has(mime), false)).toBe('video/webm;codecs=vp8');
 	});
 
 	it('formats a clock and a savings percent', () => {

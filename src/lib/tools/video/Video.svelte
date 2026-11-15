@@ -2,12 +2,15 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { formatBytes } from '#lib/download.js';
 	import { t } from '#lib/i18n/index.svelte.js';
+	import { codecSupport, markChosen, pendingCodecs, type CodecView } from '#lib/tools/codecSupport.js';
 	import Notice from '#lib/ui/Notice.svelte';
 	import {
 		MAX_DURATION_SECONDS,
 		MAX_EDGE,
 		MAX_VIDEO_BYTES,
 		MIN_EDGE,
+		VIDEO_INPUT_CODECS,
+		VIDEO_OUTPUT_CODECS,
 		checkVideoFile,
 		checkVideoMeta,
 		chooseRecorderMime,
@@ -57,6 +60,8 @@
 	let quality = $state(70);
 	let recorderSupport = $state<'unknown' | 'ready' | 'missing'>('unknown');
 	let outputMime = $state<string | undefined>(undefined);
+	let inputCodecs = $state<CodecView[]>(pendingCodecs(VIDEO_INPUT_CODECS));
+	let outputCodecs = $state<CodecView[]>(pendingCodecs(VIDEO_OUTPUT_CODECS));
 	let canCaptureAudio = $state(true);
 	let videoEl = $state<HTMLVideoElement | undefined>(undefined);
 
@@ -85,18 +90,19 @@
 		phase.type === 'done' ? percentSaved(phase.file.size, phase.resultBytes) : undefined
 	);
 	const busy = $derived(phase.type === 'encoding');
+	const outputChosen = $derived(outputCodecs.some((codec) => codec.chosen));
 
 	onMount(() => {
 		const probe = document.createElement('video');
 		canCaptureAudio =
 			typeof Reflect.get(probe, 'captureStream') === 'function' ||
 			typeof Reflect.get(probe, 'mozCaptureStream') === 'function';
-		const mime = chooseRecorderMime((candidate) => {
-			if (typeof MediaRecorder === 'undefined') {
-				return false;
-			}
-			return MediaRecorder.isTypeSupported(candidate);
-		}, false);
+		inputCodecs = codecSupport(VIDEO_INPUT_CODECS, (mime) => {
+			const value = probe.canPlayType(mime);
+			return value === 'probably' || value === 'maybe';
+		});
+		outputCodecs = markChosen(codecSupport(VIDEO_OUTPUT_CODECS, recorderSupports));
+		const mime = chooseRecorderMime(recorderSupports, false);
 		const canvas = document.createElement('canvas');
 		if (mime !== undefined && typeof canvas.captureStream === 'function') {
 			recorderSupport = 'ready';
@@ -107,18 +113,17 @@
 		}
 	});
 
-	function savesLine(mime: string): string {
-		const described = outputFormat(mime);
-		if (described.container === 'mp4') {
-			if (described.codec === undefined) {
-				return t('video.savesMp4');
-			}
-			return t('video.savesMp4Codec', { codec: described.codec });
+	function codecStatus(codec: CodecView): string {
+		if (codec.accepted === undefined) {
+			return codec.label;
 		}
-		if (described.codec === undefined) {
-			return t('video.savesWebm');
+		if (codec.chosen) {
+			return `${codec.label}, ${t('video.codecChosen')}`;
 		}
-		return t('video.savesWebmCodec', { codec: described.codec });
+		if (codec.accepted) {
+			return `${codec.label}, ${t('video.codecYes')}`;
+		}
+		return `${codec.label}, ${t('video.codecNo')}`;
 	}
 
 	function formatName(mime: string): string {
@@ -628,6 +633,25 @@
 	}
 </script>
 
+{#snippet codecs(id: string, label: string, items: CodecView[])}
+	<div {id} class="codecs" role="group" aria-label={label}>
+		<span class="codecs-label" aria-hidden="true">{label}</span>
+		<ul>
+			{#each items as codec (codec.id)}
+				<li
+					class={['codec', { on: codec.accepted === true, chosen: codec.chosen }]}
+					data-codec={codec.id}
+					data-accepted={codec.accepted === undefined ? 'pending' : codec.accepted ? 'yes' : 'no'}
+					data-chosen={codec.chosen ? 'yes' : 'no'}
+					aria-label={codecStatus(codec)}
+				>
+					{codec.label}
+				</li>
+			{/each}
+		</ul>
+	</div>
+{/snippet}
+
 <div class="stack">
 	<div class="panel">
 		<div class="panel-head">
@@ -657,8 +681,10 @@
 		</div>
 		<p class="small-text muted">{t('video.limits', { size: formatBytes(MAX_VIDEO_BYTES), seconds: MAX_DURATION_SECONDS })}</p>
 		<p class="small-text muted">{t('video.realtime')}</p>
-		{#if outputMime !== undefined}
-			<p id="video-output-format" class="small-text">{savesLine(outputMime)}</p>
+		{@render codecs('video-input-codecs', t('video.input'), inputCodecs)}
+		{@render codecs('video-output-codecs', t('video.output'), outputCodecs)}
+		{#if outputChosen}
+			<p class="small-text muted">{t('video.outputHint')}</p>
 		{/if}
 	</div>
 

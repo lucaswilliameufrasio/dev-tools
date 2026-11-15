@@ -1,5 +1,55 @@
+import { AUDIO_INPUT_CODECS, AUDIO_OUTPUT } from '../src/lib/tools/audio/audio';
+import { VIDEO_INPUT_CODECS, VIDEO_OUTPUT_CODECS } from '../src/lib/tools/video/video';
 import { open } from './support';
 import { expect, test, type Page } from '@playwright/test';
+
+async function expectCodecProbe(
+	page: Page,
+	groupId: string,
+	codecs: readonly { id: string; mimes: readonly string[] }[],
+	kind: 'audio' | 'video' | 'recorder'
+): Promise<void> {
+	const support = await page.evaluate(
+		({ rows, probe }) => {
+			const audio = probe === 'audio' ? document.createElement('audio') : undefined;
+			const video = probe === 'video' ? document.createElement('video') : undefined;
+			const result: Record<string, boolean> = {};
+			for (const row of rows) {
+				let accepted = false;
+				for (const mime of row.mimes) {
+					if (probe === 'recorder') {
+						if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(mime)) {
+							accepted = true;
+						}
+					} else if (audio !== undefined) {
+						const value = audio.canPlayType(mime);
+						if (value === 'probably' || value === 'maybe') {
+							accepted = true;
+						}
+					} else if (video !== undefined) {
+						const value = video.canPlayType(mime);
+						if (value === 'probably' || value === 'maybe') {
+							accepted = true;
+						}
+					}
+				}
+				result[row.id] = accepted;
+			}
+			return result;
+		},
+		{
+			rows: codecs.map((codec) => ({ id: codec.id, mimes: [...codec.mimes] })),
+			probe: kind
+		}
+	);
+	for (const codec of codecs) {
+		const accepted = support[codec.id] === true ? 'yes' : 'no';
+		await expect(page.locator(`#${groupId} [data-codec="${codec.id}"]`)).toHaveAttribute(
+			'data-accepted',
+			accepted
+		);
+	}
+}
 
 // The headless browser reports en-US, so the interface is in English.
 
@@ -245,15 +295,17 @@ test('video: explains the size cap and rejects a file that is not a video', asyn
 		page.getByText('Up to 50.0 MB and 120 seconds. Source resolution stays within 4K.')
 	).toBeVisible();
 	await expect(page.getByText(/two-minute video takes about two minutes/)).toBeVisible();
+	await expectCodecProbe(page, 'video-input-codecs', VIDEO_INPUT_CODECS, 'video');
+	await expectCodecProbe(page, 'video-output-codecs', VIDEO_OUTPUT_CODECS, 'recorder');
 	if (browserName === 'webkit') {
 		await expect(
 			page.getByText('This browser does not generate WebM or MP4, so the video cannot be compressed here.')
 		).toBeVisible();
-		await expect(page.locator('#video-output-format')).toHaveCount(0);
+		await expect(page.locator('#video-output-codecs [data-chosen="yes"]')).toHaveCount(0);
 	} else if (browserName === 'firefox') {
-		await expect(page.locator('#video-output-format')).toHaveText('This browser saves a WebM file (VP8).');
+		await expect(page.locator('#video-output-codecs [data-chosen="yes"]')).toHaveAttribute('data-codec', 'vp8');
 	} else {
-		await expect(page.locator('#video-output-format')).toHaveText('This browser saves a WebM file (VP9).');
+		await expect(page.locator('#video-output-codecs [data-chosen="yes"]')).toHaveAttribute('data-codec', 'vp9');
 	}
 	await page.locator('#video-file').setInputFiles({
 		name: 'notes.txt',
@@ -360,9 +412,16 @@ function toneWav(): Buffer {
 
 test('audio: explains the WAV output and rejects a file that is not audio', async ({ page }) => {
 	await open(page, '/audio');
-	await expect(page.locator('#audio-output-format')).toHaveText(
-		'The result is always a 16-bit PCM WAV file, in every browser.'
+	await expectCodecProbe(page, 'audio-input-codecs', AUDIO_INPUT_CODECS, 'audio');
+	await expect(page.locator(`#audio-output-codecs [data-codec="${AUDIO_OUTPUT.id}"]`)).toHaveAttribute(
+		'data-accepted',
+		'yes'
 	);
+	await expect(page.locator(`#audio-output-codecs [data-codec="${AUDIO_OUTPUT.id}"]`)).toHaveAttribute(
+		'data-chosen',
+		'yes'
+	);
+	await expect(page.getByText('The highlighted chip is the format this browser writes.')).toBeVisible();
 	await expect(
 		page.getByText('Up to 25.0 MB and 600 seconds. Decoded audio stays within 96.0 MB.')
 	).toBeVisible();

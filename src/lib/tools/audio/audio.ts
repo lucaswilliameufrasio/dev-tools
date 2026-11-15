@@ -6,6 +6,8 @@
  * Caps exist because decoded samples are much larger than the file on disk.
  */
 
+import type { CodecCandidate } from '#lib/tools/codecSupport.js';
+
 export const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 export const MAX_DURATION_SECONDS = 600;
 export const MAX_CHANNELS = 2;
@@ -15,6 +17,21 @@ export const MAX_PCM_BYTES = 96 * 1024 * 1024;
 export const TARGET_PEAK = 10 ** (-1 / 20);
 
 const AUDIO_EXTENSIONS = new Set(['mp3', 'wav', 'wave', 'ogg', 'oga', 'm4a', 'aac', 'flac', 'opus', 'weba']);
+
+/** Mimes passed to HTMLAudioElement.canPlayType. Several spellings cover picky browsers. */
+export const AUDIO_INPUT_CODECS: readonly CodecCandidate[] = [
+	{ id: 'mp3', label: 'MP3', mimes: ['audio/mpeg'] },
+	{ id: 'wav', label: 'WAV', mimes: ['audio/wav', 'audio/wave', 'audio/x-wav'] },
+	{ id: 'ogg', label: 'OGG', mimes: ['audio/ogg; codecs="vorbis"', 'audio/ogg'] },
+	{ id: 'm4a', label: 'M4A', mimes: ['audio/mp4; codecs="mp4a.40.2"', 'audio/mp4'] },
+	{ id: 'aac', label: 'AAC', mimes: ['audio/aac'] },
+	{ id: 'flac', label: 'FLAC', mimes: ['audio/flac'] },
+	{ id: 'opus', label: 'Opus', mimes: ['audio/ogg; codecs="opus"', 'audio/opus'] },
+	{ id: 'weba', label: 'WEBA', mimes: ['audio/webm; codecs="opus"', 'audio/webm'] }
+];
+
+/** The writer always emits this. It does not depend on what the browser can encode. */
+export const AUDIO_OUTPUT = { id: 'wav-pcm', label: 'WAV PCM' };
 
 export type FileRejectReason = 'not-audio' | 'empty' | 'too-big';
 export type MetaRejectReason = 'too-long' | 'too-many-channels' | 'too-heavy' | 'unreadable';

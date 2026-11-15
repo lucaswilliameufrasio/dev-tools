@@ -8,7 +8,7 @@ Interface em português (BR) e inglês. Funciona offline como PWA depois do prim
 
 | Grupo | Ferramentas |
 | --- | --- |
-| Converter | Base64 (texto, arquivos, Base64URL), URL encode, bases numéricas, estilos de texto, cores (com contraste), timestamp, JSON/YAML/TOML/CSV, escape e unescape (HTML, JSON, JS, Unicode, XML, CSV), imagem (data URI, converter, comprimir), vídeo (comprimir e redimensionar; WebM ou MP4 conforme o navegador, até 50 MB e 2 minutos), áudio (corte, volume, normalização e fade; a saída é sempre WAV PCM de 16 bits, até 25 MB e 10 minutos), linhas (ordenar, deduplicar, slug…) |
+| Converter | Base64 (texto, arquivos, Base64URL), URL encode, bases numéricas, estilos de texto, cores (com contraste), timestamp, JSON/YAML/TOML/CSV, escape e unescape (HTML, JSON, JS, Unicode, XML, CSV), imagem (data URI, converter, comprimir), vídeo (comprimir e redimensionar; a página mostra os codecs de entrada e de saída deste navegador, até 50 MB e 2 minutos), áudio (corte, volume, normalização e fade; a página mostra os codecs que este navegador abre e a saída WAV PCM, até 25 MB e 10 minutos), linhas (ordenar, deduplicar, slug…) |
 | Inspecionar | JSON, regex (em worker com timeout), diff de texto, cron (explicação e próximas execuções), inspetor Unicode |
 | Segurança | JWT (decodificar, verificar e assinar HS/RS/PS/ES), hash e HMAC (MD5, SHA-1/256/384/512), bcrypt, argon2 (id/i/d, WebAssembly em worker), senhas |
 | Gerar | UUID v4/v7 e ULID, QR code (gerar e ler) |

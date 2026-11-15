@@ -5,6 +5,8 @@
  * a tab from holding a long clip: recording runs about as long as the video.
  */
 
+import type { CodecCandidate } from '#lib/tools/codecSupport.js';
+
 export const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 export const MAX_DURATION_SECONDS = 120;
 /** 4K. Larger frames are rejected before a frame is drawn. */
@@ -15,13 +17,31 @@ export const DEFAULT_MAX_EDGE = 1280;
 
 const VIDEO_EXTENSIONS = new Set(['mp4', 'webm', 'mov', 'm4v', 'mkv', 'ogv']);
 
-const VIDEO_MIMES = [
-	'video/webm;codecs=vp9',
-	'video/webm;codecs=vp8',
-	'video/webm',
-	'video/mp4;codecs=avc1.42E01E',
-	'video/mp4'
+/** Mimes passed to HTMLVideoElement.canPlayType. */
+export const VIDEO_INPUT_CODECS: readonly CodecCandidate[] = [
+	{ id: 'mp4', label: 'MP4', mimes: ['video/mp4'] },
+	{ id: 'webm', label: 'WebM', mimes: ['video/webm'] },
+	{ id: 'mov', label: 'MOV', mimes: ['video/quicktime'] },
+	{ id: 'mkv', label: 'MKV', mimes: ['video/x-matroska'] },
+	{ id: 'ogv', label: 'OGV', mimes: ['video/ogg'] }
 ];
+
+/** Same order as the recorder list: the first accepted codec is the one we write. */
+export const VIDEO_OUTPUT_CODECS: readonly CodecCandidate[] = [
+	{ id: 'vp9', label: 'WebM (VP9)', mimes: ['video/webm;codecs=vp9'] },
+	{ id: 'vp8', label: 'WebM (VP8)', mimes: ['video/webm;codecs=vp8'] },
+	{ id: 'webm', label: 'WebM', mimes: ['video/webm'] },
+	{ id: 'h264', label: 'MP4 (H.264)', mimes: ['video/mp4;codecs=avc1.42E01E'] },
+	{ id: 'mp4', label: 'MP4', mimes: ['video/mp4'] }
+];
+
+const VIDEO_MIMES: string[] = [];
+for (const codec of VIDEO_OUTPUT_CODECS) {
+	const mime = codec.mimes[0];
+	if (mime !== undefined) {
+		VIDEO_MIMES.push(mime);
+	}
+}
 
 const AUDIO_MIMES = [
 	'video/webm;codecs=vp9,opus',
