@@ -10,7 +10,7 @@ Interface em português (BR) e inglês. Funciona offline como PWA depois do prim
 | --- | --- |
 | Converter | Base64 (texto, arquivos, Base64URL), URL encode, bases numéricas, estilos de texto, cores (com contraste), timestamp, JSON/YAML/TOML/CSV, escape e unescape (HTML, JSON, JS, Unicode, XML, CSV), imagem (data URI, converter, comprimir), vídeo (comprimir e redimensionar; a página mostra os codecs de entrada e de saída deste navegador, até 50 MB e 2 minutos), áudio (corte, volume, normalização e fade; a página mostra os codecs que este navegador abre e a saída WAV PCM, até 25 MB e 10 minutos), linhas (ordenar, deduplicar, slug…) |
 | Inspecionar | JSON, regex (em worker com timeout), diff de texto, cron (explicação e próximas execuções), inspetor Unicode |
-| Segurança | JWT (decodificar, verificar e assinar HS/RS/PS/ES), hash e HMAC (MD5, SHA-1/256/384/512), bcrypt, argon2 (id/i/d, WebAssembly em worker), senhas |
+| Segurança | JWT (decodificar, verificar e assinar HS/RS/PS/ES), hash e HMAC (MD5, SHA-1/256/384/512), bcrypt, argon2 (id/i/d, WebAssembly em worker), senhas, anonimizar (JSON, JSONL, YAML, TOML, CSV e texto; e-mails, documentos, IPs e segredos viram marcadores fictícios, até 1 MB) |
 | Gerar | UUID v4/v7 e ULID, QR code (gerar e ler) |
 | Dados de teste | CPF e CNPJ (inclusive alfanumérico), placas (antiga e Mercosul), cartões fictícios (Luhn) |
 | Código | JSON para tipos (TypeScript, Go, Rust, Dart, Kotlin, Swift, C#, Java, Python, Zod, JSON Schema), formatador de SQL |

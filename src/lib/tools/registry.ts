@@ -6,6 +6,7 @@ export type ToolId =
 	| 'hash'
 	| 'ids'
 	| 'password'
+	| 'redact'
 	| 'timestamp'
 	| 'diff'
 	| 'regex'
@@ -138,6 +139,24 @@ export const TOOLS: ToolDefinition[] = [
 		group: 'security',
 		glyph: 'a2',
 		keywords: ['argon2', 'argon2id', 'argon2i', 'argon2d', 'hash', 'senha', 'password', 'kdf']
+	},
+	{
+		id: 'redact',
+		group: 'security',
+		glyph: '***',
+		keywords: [
+			'anonimizar',
+			'anonymize',
+			'redact',
+			'pii',
+			'segredo',
+			'secret',
+			'email',
+			'cpf',
+			'cnpj',
+			'mascarar',
+			'log'
+		]
 	},
 	{
 		id: 'cpfcnpj',

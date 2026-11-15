@@ -2,6 +2,7 @@
 import { messages as jwt } from '../tools/jwt/messages.js';
 import { messages as bcrypt } from '../tools/bcrypt/messages.js';
 import { messages as argon2 } from '../tools/argon2/messages.js';
+import { messages as redact } from '../tools/redact/messages.js';
 import { messages as cpfcnpj } from '../tools/cpfcnpj/messages.js';
 import { messages as plate } from '../tools/plate/messages.js';
 import { messages as card } from '../tools/card/messages.js';
@@ -23,6 +24,7 @@ import { messages as httpstatus } from '../tools/httpstatus/messages.js';
 export type ExtraKey = keyof (typeof jwt.pt &
 	typeof bcrypt.pt &
 	typeof argon2.pt &
+	typeof redact.pt &
 	typeof cpfcnpj.pt &
 	typeof plate.pt &
 	typeof card.pt &
@@ -45,6 +47,7 @@ export const extraPt: Record<ExtraKey, string> = {
 	...jwt.pt,
 	...bcrypt.pt,
 	...argon2.pt,
+	...redact.pt,
 	...cpfcnpj.pt,
 	...plate.pt,
 	...card.pt,
@@ -68,6 +71,7 @@ export const extraEn: Record<ExtraKey, string> = {
 	...jwt.en,
 	...bcrypt.en,
 	...argon2.en,
+	...redact.en,
 	...cpfcnpj.en,
 	...plate.en,
 	...card.en,

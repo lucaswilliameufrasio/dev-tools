@@ -604,4 +604,32 @@ test.describe('converters and generators', () => {
 		await page.locator('#httpstatus-search').fill('404');
 		await expect(page.getByText('Not Found').first()).toBeVisible();
 	});
+
+	test('redact: hides an email and a password in JSON', async ({ page }) => {
+		await open(page, '/redact');
+		await page.locator('#redact-input').fill('{"email":"ada@example.com","password":"hunter2","ok":true}');
+		const output = page.locator('#redact-output');
+		await expect(output).toHaveValue(/user-1@example\.com/);
+		await expect(output).toHaveValue(/redacted-secret-1/);
+		await expect(output).toHaveValue(/"ok": true/);
+		await expect(output).not.toHaveValue(/hunter2/);
+		await expect(output).not.toHaveValue(/ada@example\.com/);
+		await page.locator('#redact-secrets').uncheck();
+		await expect(output).toHaveValue(/hunter2/);
+		await expect(output).not.toHaveValue(/ada@example\.com/);
+	});
+
+	test('redact: a log stays text and invalid JSON is an error', async ({ page }) => {
+		await open(page, '/redact');
+		await page.locator('#redact-format').selectOption('text');
+		await page.locator('#redact-input').fill('login ada@example.com password=hunter2');
+		const output = page.locator('#redact-output');
+		await expect(output).toHaveValue(/user-1@example\.com/);
+		await expect(output).toHaveValue(/password=redacted-secret-1/);
+		await expect(output).not.toHaveValue(/hunter2/);
+		await page.locator('#redact-format').selectOption('json');
+		await page.locator('#redact-input').fill('{"password":');
+		await expect(page.getByRole('alert')).toContainText('Could not read the input');
+		await expect(output).toHaveValue('');
+	});
 });
