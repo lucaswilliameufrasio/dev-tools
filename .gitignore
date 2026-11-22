@@ -28,3 +28,7 @@ vite.config.ts.timestamp-*
 
 # Verification evidence
 /verification-artifacts
+
+# Python bytecode from local skill scripts
+__pycache__/
+*.py[cod]

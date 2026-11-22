@@ -14,8 +14,10 @@ import { messages as escape } from '../tools/escape/messages.js';
 import { messages as unicode } from '../tools/unicode/messages.js';
 import { messages as qr } from '../tools/qr/messages.js';
 import { messages as image } from '../tools/image/messages.js';
+import { messages as cutout } from '../tools/cutout/messages.js';
 import { messages as video } from '../tools/video/messages.js';
 import { messages as audio } from '../tools/audio/messages.js';
+import { messages as denoise } from '../tools/denoise/messages.js';
 import { messages as lines } from '../tools/lines/messages.js';
 import { messages as cidr } from '../tools/cidr/messages.js';
 import { messages as chmod } from '../tools/chmod/messages.js';
@@ -36,8 +38,10 @@ export type ExtraKey = keyof (typeof jwt.pt &
 	typeof unicode.pt &
 	typeof qr.pt &
 	typeof image.pt &
+	typeof cutout.pt &
 	typeof video.pt &
 	typeof audio.pt &
+	typeof denoise.pt &
 	typeof lines.pt &
 	typeof cidr.pt &
 	typeof chmod.pt &
@@ -59,8 +63,10 @@ export const extraPt: Record<ExtraKey, string> = {
 	...unicode.pt,
 	...qr.pt,
 	...image.pt,
+	...cutout.pt,
 	...video.pt,
 	...audio.pt,
+	...denoise.pt,
 	...lines.pt,
 	...cidr.pt,
 	...chmod.pt,
@@ -83,8 +89,10 @@ export const extraEn: Record<ExtraKey, string> = {
 	...unicode.en,
 	...qr.en,
 	...image.en,
+	...cutout.en,
 	...video.en,
 	...audio.en,
+	...denoise.en,
 	...lines.en,
 	...cidr.en,
 	...chmod.en,

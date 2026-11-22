@@ -451,6 +451,167 @@ test('audio: trims and exports a wav', async ({ page }) => {
 	await expect(page.locator('#audio-result-format')).toHaveText('WAV');
 });
 
+test('cutout: removes a flat background and the object that was clicked', async ({ page }) => {
+	await open(page, '/cutout');
+	await expect(page.getByText('Drop an image or choose a file. You can also paste. The cutout happens in this browser.')).toBeVisible();
+	const bytes = await page.evaluate(async () => {
+		const canvas = document.createElement('canvas');
+		canvas.width = 32;
+		canvas.height = 32;
+		const context = canvas.getContext('2d');
+		if (context === null) {
+			return [];
+		}
+		context.fillStyle = '#ffffff';
+		context.fillRect(0, 0, 32, 32);
+		context.fillStyle = '#cc2222';
+		context.fillRect(10, 10, 12, 12);
+		const blob = await new Promise<Blob | null>((resolve) => {
+			canvas.toBlob(resolve, 'image/png');
+		});
+		if (blob === null) {
+			return [];
+		}
+		return Array.from(new Uint8Array(await blob.arrayBuffer()));
+	});
+	expect(bytes.length).toBeGreaterThan(0);
+	await page.locator('#cutout-file').setInputFiles({
+		name: 'card.png',
+		mimeType: 'image/png',
+		buffer: Buffer.from(bytes)
+	});
+	await expect(page.locator('#cutout-apply')).toBeEnabled();
+	await page.locator('#cutout-apply').click();
+	await expect(page.locator('#cutout-removed')).toContainText('% transparent');
+	await expect(page.locator('#cutout-removed')).not.toHaveText('0% transparent');
+	const corner = await page.locator('#cutout-stage').evaluate((canvas) => {
+		if (!(canvas instanceof HTMLCanvasElement)) {
+			return -1;
+		}
+		const context = canvas.getContext('2d');
+		if (context === null) {
+			return -1;
+		}
+		return context.getImageData(0, 0, 1, 1).data[3] ?? -1;
+	});
+	expect(corner).toBe(0);
+	await page.getByRole('radio', { name: 'Object' }).check();
+	const box = await page.locator('#cutout-stage').boundingBox();
+	expect(box).not.toBeNull();
+	if (box === null) {
+		return;
+	}
+	await page.locator('#cutout-stage').click({ position: { x: box.width / 2, y: box.height / 2 } });
+	const center = await page.locator('#cutout-stage').evaluate((canvas) => {
+		if (!(canvas instanceof HTMLCanvasElement)) {
+			return -1;
+		}
+		const context = canvas.getContext('2d');
+		if (context === null) {
+			return -1;
+		}
+		return context.getImageData(16, 16, 1, 1).data[3] ?? -1;
+	});
+	expect(center).toBe(0);
+	await expect(page.locator('#cutout-download')).toBeEnabled();
+});
+
+test('cutout: rejects a file that is not an image', async ({ page }) => {
+	await open(page, '/cutout');
+	await page.locator('#cutout-file').setInputFiles({
+		name: 'notes.txt',
+		mimeType: 'text/plain',
+		buffer: Buffer.from('hello')
+	});
+	await expect(
+		page.getByText('This file does not look like an image. Use PNG, JPEG, WebP, GIF, BMP, AVIF or SVG.')
+	).toBeVisible();
+});
+
+test('denoise: rejects a file that is neither audio nor video', async ({ page }) => {
+	await open(page, '/denoise');
+	await expect(page.locator('#denoise-audio-output [data-codec="wav-pcm"]')).toHaveAttribute('data-chosen', 'yes');
+	await expect(
+		page.getByText('Drop an audio or video file. Noise reduction happens in this browser.')
+	).toBeVisible();
+	await page.locator('#denoise-file').setInputFiles({
+		name: 'notes.txt',
+		mimeType: 'text/plain',
+		buffer: Buffer.from('hello')
+	});
+	await expect(
+		page.getByText('This file does not look like audio or video. Use MP3, WAV, OGG, M4A, FLAC, MP4, WebM or MOV.')
+	).toBeVisible();
+});
+
+test('denoise: reduces noise in a wav and exports wav', async ({ page }) => {
+	await open(page, '/denoise');
+	await page.locator('#denoise-file').setInputFiles({
+		name: 'clip.wav',
+		mimeType: 'audio/wav',
+		buffer: toneWav()
+	});
+	await expect(page.locator('#denoise-start')).toBeEnabled();
+	await expect(page.locator('#denoise-duration')).toHaveText('0.10 s');
+	await page.locator('#denoise-start').click();
+	await expect(page.locator('#denoise-download')).toBeVisible();
+	await expect(page.locator('#denoise-download')).toHaveText('Download WAV');
+	await expect(page.locator('#denoise-result-format')).toHaveText('WAV');
+});
+
+test('denoise: cleans the picture of a short silent clip', async ({ page, browserName }) => {
+	test.skip(browserName !== 'chromium', 'the sample clip is recorded with this browser’s encoder');
+	await open(page, '/denoise');
+	const bytes = await page.evaluate(async () => {
+		const canvas = document.createElement('canvas');
+		canvas.width = 64;
+		canvas.height = 64;
+		const context = canvas.getContext('2d');
+		if (context === null || typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+			return [];
+		}
+		context.fillStyle = '#336699';
+		context.fillRect(0, 0, 64, 64);
+		const stream = canvas.captureStream(10);
+		const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
+			? 'video/webm;codecs=vp8'
+			: 'video/webm';
+		const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 200_000 });
+		const chunks: Blob[] = [];
+		recorder.addEventListener('dataavailable', (event) => {
+			if (event.data.size > 0) {
+				chunks.push(event.data);
+			}
+		});
+		const stopped = new Promise<void>((resolve) => {
+			recorder.addEventListener('stop', () => {
+				resolve();
+			});
+		});
+		recorder.start();
+		await new Promise((resolve) => {
+			setTimeout(resolve, 400);
+		});
+		recorder.stop();
+		await stopped;
+		for (const track of stream.getTracks()) {
+			track.stop();
+		}
+		const blob = new Blob(chunks, { type: mime });
+		return Array.from(new Uint8Array(await blob.arrayBuffer()));
+	});
+	expect(bytes.length).toBeGreaterThan(0);
+	await page.locator('#denoise-file').setInputFiles({
+		name: 'clip.webm',
+		mimeType: 'video/webm',
+		buffer: Buffer.from(bytes)
+	});
+	await expect(page.locator('#denoise-start')).toBeEnabled();
+	await page.locator('#denoise-start').click();
+	await expect(page.locator('#denoise-download')).toBeVisible({ timeout: 20_000 });
+	await expect(page.locator('#denoise-download')).toHaveText(/Download (WebM|MP4)/);
+});
+
 test('video: rejects a video file the browser cannot open', async ({ page }) => {
 	await open(page, '/video');
 	await page.locator('#video-file').setInputFiles({

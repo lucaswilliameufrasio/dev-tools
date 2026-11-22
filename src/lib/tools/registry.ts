@@ -26,8 +26,10 @@ export type ToolId =
 	| 'unicode'
 	| 'qr'
 	| 'image'
+	| 'cutout'
 	| 'video'
 	| 'audio'
+	| 'denoise'
 	| 'lines'
 	| 'cidr'
 	| 'chmod'
@@ -225,6 +227,12 @@ export const TOOLS: ToolDefinition[] = [
 		keywords: ['imagem', 'image', 'data uri', 'base64', 'png', 'jpeg', 'webp', 'comprimir', 'compress']
 	},
 	{
+		id: 'cutout',
+		group: 'convert',
+		glyph: 'cut',
+		keywords: ['fundo', 'background', 'recorte', 'cutout', 'remover', 'objeto', 'transparente', 'png', 'mascara']
+	},
+	{
 		id: 'video',
 		group: 'convert',
 		glyph: 'vid',
@@ -235,6 +243,12 @@ export const TOOLS: ToolDefinition[] = [
 		group: 'convert',
 		glyph: 'wav',
 		keywords: ['audio', 'áudio', 'wav', 'mp3', 'trim', 'corte', 'normalizar', 'normalize', 'volume', 'fade']
+	},
+	{
+		id: 'denoise',
+		group: 'convert',
+		glyph: 'nr',
+		keywords: ['ruido', 'ruído', 'noise', 'denoise', 'audio', 'video', 'vídeo', 'reduzir', 'chiado']
 	},
 	{
 		id: 'lines',
