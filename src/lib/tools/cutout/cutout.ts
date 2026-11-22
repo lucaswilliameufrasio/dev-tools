@@ -3,18 +3,20 @@
  * site cannot do: nothing is allowed to leave the origin, and a model would
  * also land in the precache. The cut is a color flood instead.
  *
- * Background: pixels connected to the edges whose color stays close to the
- * median color of the opaque edge. Object: the same flood from a click.
- * Both are reliable on flat color and weak on hair, glass and clutter, so the
- * brush can erase or restore pixels on top of the mask.
+ * Background: pixels connected to the edges whose color stays close to one
+ * reference. The reference is the edge color when the corners agree with it.
+ * When the subject owns the border but the same other color sits in at least
+ * three corners, that corner color is the background instead. Object: the same
+ * flood from a click. Both are reliable on flat color and weak on hair, glass
+ * and clutter, so the brush can erase or restore pixels on top of the mask.
  */
 
 export const MAX_FILE_BYTES = 40 * 1024 * 1024;
 export const MAX_DIMENSION = 8192;
 export const MAX_PIXELS = 4096 * 4096;
 export const MIN_TOLERANCE = 0;
-export const MAX_TOLERANCE = 96;
-export const DEFAULT_TOLERANCE = 28;
+export const DEFAULT_TOLERANCE = 48;
+export const MAX_TOLERANCE = 160;
 export const MAX_FEATHER = 16;
 export const DEFAULT_FEATHER = 1;
 export const MIN_BRUSH = 1;
@@ -167,10 +169,137 @@ export function edgeReference(pixels: Uint8ClampedArray, width: number, height: 
 	};
 }
 
+type Rgb = { r: number; g: number; b: number };
+type Cluster = { r: number; g: number; b: number; count: number };
+
+function distanceSquared(left: Rgb, right: Rgb): number {
+	const dr = left.r - right.r;
+	const dg = left.g - right.g;
+	const db = left.b - right.b;
+	return dr * dr + dg * dg + db * db;
+}
+
+function medianRegion(
+	pixels: Uint8ClampedArray,
+	width: number,
+	height: number,
+	x0: number,
+	y0: number,
+	x1: number,
+	y1: number
+): Rgb | undefined {
+	const red = new Uint32Array(256);
+	const green = new Uint32Array(256);
+	const blue = new Uint32Array(256);
+	let total = 0;
+	const left = Math.max(0, x0);
+	const top = Math.max(0, y0);
+	const right = Math.min(width - 1, x1);
+	const bottom = Math.min(height - 1, y1);
+	for (let y = top; y <= bottom; y += 1) {
+		for (let x = left; x <= right; x += 1) {
+			const offset = (y * width + x) * 4;
+			if ((pixels[offset + 3] ?? 0) < 8) {
+				continue;
+			}
+			red[pixels[offset] ?? 0] += 1;
+			green[pixels[offset + 1] ?? 0] += 1;
+			blue[pixels[offset + 2] ?? 0] += 1;
+			total += 1;
+		}
+	}
+	if (total === 0) {
+		return undefined;
+	}
+	return {
+		r: medianFromHistogram(red, total),
+		g: medianFromHistogram(green, total),
+		b: medianFromHistogram(blue, total)
+	};
+}
+
+function absorb(clusters: Cluster[], color: Rgb, toleranceSquared: number): void {
+	for (let index = 0; index < clusters.length; index += 1) {
+		const group = clusters[index];
+		if (group === undefined) {
+			continue;
+		}
+		const average = {
+			r: group.r / group.count,
+			g: group.g / group.count,
+			b: group.b / group.count
+		};
+		if (distanceSquared(color, average) <= toleranceSquared) {
+			group.r += color.r;
+			group.g += color.g;
+			group.b += color.b;
+			group.count += 1;
+			return;
+		}
+	}
+	clusters.push({ r: color.r, g: color.g, b: color.b, count: 1 });
+}
+
+function averageOf(group: Cluster): Rgb {
+	return {
+		r: Math.round(group.r / group.count),
+		g: Math.round(group.g / group.count),
+		b: Math.round(group.b / group.count)
+	};
+}
+
+/**
+ * Edge color, unless three or four corners share a different color.
+ * A subject often covers the middle of every edge and leaves the backdrop in the corners.
+ */
+function backgroundColor(pixels: Uint8ClampedArray, width: number, height: number, tolerance: number): Rgb {
+	const border = edgeReference(pixels, width, height);
+	const span = Math.min(12, Math.max(1, Math.floor(Math.min(width, height) / 16)));
+	const samples = [
+		medianRegion(pixels, width, height, 0, 0, span - 1, span - 1),
+		medianRegion(pixels, width, height, width - span, 0, width - 1, span - 1),
+		medianRegion(pixels, width, height, 0, height - span, span - 1, height - 1),
+		medianRegion(pixels, width, height, width - span, height - span, width - 1, height - 1)
+	];
+	const limit = clampTolerance(tolerance);
+	const toleranceSquared = limit * limit;
+	const clusters: Cluster[] = [];
+	for (let index = 0; index < samples.length; index += 1) {
+		const sample = samples[index];
+		if (sample === undefined) {
+			continue;
+		}
+		absorb(clusters, sample, toleranceSquared);
+	}
+	let agreed: Cluster | undefined;
+	let largest: Cluster | undefined;
+	for (let index = 0; index < clusters.length; index += 1) {
+		const group = clusters[index];
+		if (group === undefined) {
+			continue;
+		}
+		if (largest === undefined || group.count > largest.count) {
+			largest = group;
+		}
+		if (group.count >= 2 && distanceSquared(averageOf(group), border) <= toleranceSquared) {
+			if (agreed === undefined || group.count > agreed.count) {
+				agreed = group;
+			}
+		}
+	}
+	if (agreed !== undefined) {
+		return border;
+	}
+	if (largest !== undefined && largest.count >= 3 && distanceSquared(averageOf(largest), border) > toleranceSquared) {
+		return averageOf(largest);
+	}
+	return border;
+}
+
 function nearReference(
 	pixels: Uint8ClampedArray,
 	index: number,
-	reference: { r: number; g: number; b: number },
+	reference: Rgb,
 	toleranceSquared: number
 ): boolean {
 	const offset = index * 4;
@@ -183,10 +312,29 @@ function nearReference(
 	return dr * dr + dg * dg + db * db <= toleranceSquared;
 }
 
+function touchesRemoved(removed: Uint8Array, width: number, height: number, index: number): boolean {
+	const x = index % width;
+	const y = (index - x) / width;
+	if (x > 0 && removed[index - 1] === 1) {
+		return true;
+	}
+	if (x + 1 < width && removed[index + 1] === 1) {
+		return true;
+	}
+	if (y > 0 && removed[index - width] === 1) {
+		return true;
+	}
+	if (y + 1 < height && removed[index + width] === 1) {
+		return true;
+	}
+	return false;
+}
+
 /**
  * Mask of the edge-connected background. 0 is removed, 255 stays.
- * The input pixels are not changed. Comparison is against the edge color,
+ * The input pixels are not changed. Comparison is against one reference,
  * so a smooth ramp cannot walk from the backdrop into the subject.
+ * Pixels on the cut that still carry the background color become partly transparent.
  */
 export function removeEdgeBackground(
 	pixels: Uint8ClampedArray,
@@ -201,13 +349,16 @@ export function removeEdgeBackground(
 	}
 	const limit = clampTolerance(tolerance);
 	const toleranceSquared = limit * limit;
-	const reference = edgeReference(pixels, width, height);
+	const reference = backgroundColor(pixels, width, height, tolerance);
 	const removed = new Uint8Array(count);
 	const queue = new Int32Array(count);
 	let head = 0;
 	let tail = 0;
-	const seed = (index: number) => {
-		if (removed[index] === 1 || !nearReference(pixels, index, reference, toleranceSquared)) {
+	const push = (index: number): void => {
+		if (removed[index] === 1) {
+			return;
+		}
+		if (!nearReference(pixels, index, reference, toleranceSquared)) {
 			return;
 		}
 		removed[index] = 1;
@@ -215,15 +366,15 @@ export function removeEdgeBackground(
 		tail += 1;
 	};
 	for (let x = 0; x < width; x += 1) {
-		seed(x);
+		push(x);
 		if (height > 1) {
-			seed((height - 1) * width + x);
+			push((height - 1) * width + x);
 		}
 	}
 	for (let y = 1; y < height - 1; y += 1) {
-		seed(y * width);
+		push(y * width);
 		if (width > 1) {
-			seed(y * width + width - 1);
+			push(y * width + width - 1);
 		}
 	}
 	while (head < tail) {
@@ -231,23 +382,56 @@ export function removeEdgeBackground(
 		head += 1;
 		const x = index % width;
 		const y = (index - x) / width;
-		const neighbors = [x > 0 ? index - 1 : -1, x + 1 < width ? index + 1 : -1, y > 0 ? index - width : -1, y + 1 < height ? index + width : -1];
-		for (const next of neighbors) {
-			if (next < 0 || removed[next] === 1) {
-				continue;
-			}
-			if (!nearReference(pixels, next, reference, toleranceSquared)) {
-				continue;
-			}
-			removed[next] = 1;
-			queue[tail] = next;
-			tail += 1;
+		if (x > 0) {
+			push(index - 1);
+		}
+		if (x + 1 < width) {
+			push(index + 1);
+		}
+		if (y > 0) {
+			push(index - width);
+		}
+		if (y + 1 < height) {
+			push(index + width);
+		}
+		if (x > 0 && y > 0) {
+			push(index - width - 1);
+		}
+		if (x + 1 < width && y > 0) {
+			push(index - width + 1);
+		}
+		if (x > 0 && y + 1 < height) {
+			push(index + width - 1);
+		}
+		if (x + 1 < width && y + 1 < height) {
+			push(index + width + 1);
 		}
 	}
 	for (let index = 0; index < count; index += 1) {
 		if (removed[index] === 1) {
 			mask[index] = 0;
 		}
+	}
+	if (limit === 0) {
+		return mask;
+	}
+	const fringe = limit * 2;
+	for (let index = 0; index < count; index += 1) {
+		if (mask[index] === 0 || !touchesRemoved(removed, width, height, index)) {
+			continue;
+		}
+		const offset = index * 4;
+		if ((pixels[offset + 3] ?? 0) < 8) {
+			continue;
+		}
+		const dr = (pixels[offset] ?? 0) - reference.r;
+		const dg = (pixels[offset + 1] ?? 0) - reference.g;
+		const db = (pixels[offset + 2] ?? 0) - reference.b;
+		const dist = Math.sqrt(dr * dr + dg * dg + db * db);
+		if (dist > fringe) {
+			continue;
+		}
+		mask[index] = Math.round((255 * dist) / fringe);
 	}
 	return mask;
 }

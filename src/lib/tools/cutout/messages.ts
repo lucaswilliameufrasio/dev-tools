@@ -4,7 +4,7 @@ export const messages = defineMessages(
 	{
 		'tool.cutout.name': 'Recorte',
 		'tool.cutout.desc':
-			'Tira o fundo ou um objeto de cor contínua de uma imagem local e baixa um PNG transparente. O pincel corrige o que a cor não acerta. A imagem fica no navegador.',
+			'Tira o fundo ao abrir a imagem, ou um objeto de cor contínua, e baixa um PNG transparente. Em destaque, a suavidade e o pincel ficam no resultado. A imagem fica no navegador.',
 		'cutout.pick': 'Escolher imagem',
 		'cutout.clear': 'Limpar',
 		'cutout.dropHint': 'Arraste uma imagem ou escolha um arquivo. Também pode colar. O recorte acontece neste navegador.',
@@ -25,10 +25,17 @@ export const messages = defineMessages(
 		'cutout.feather': 'Suavidade da borda: {value} px',
 		'cutout.brush': 'Tamanho do pincel: {value} px',
 		'cutout.apply': 'Remover fundo',
+		'cutout.focus': 'Destacar',
+		'cutout.compare': 'Lado a lado',
+		'cutout.zoom': 'Zoom: {value}×',
+		'cutout.zoomIn': 'Aumentar zoom',
+		'cutout.zoomOut': 'Diminuir zoom',
+		'cutout.zoomHint':
+			'Aproxima para acertar um detalhe. Role para andar pela imagem. Espaço e arraste também movem. Ctrl e a roda aproximam.',
 		'cutout.backgroundHint':
-			'Remove a cor ligada às bordas da imagem. Funciona em fundo chapado. Cabelo, vidro e fotos cheias pedem o pincel.',
-		'cutout.objectHint': 'Clique no objeto que quer remover. O clique pega a área ligada de uma cor parecida.',
-		'cutout.brushHint': 'Pinte para apagar ou trazer os pixels de volta. As cores originais continuam guardadas.',
+			'O fundo sai ao abrir, pela cor repetida nos cantos. Aumente a tolerância para pegar sombra. Cabelo, vidro e um fundo que não aparece em três cantos pedem o pincel.',
+		'cutout.objectHint': 'Clique na área ligada de uma cor parecida. Em destaque, a tolerância fica junto da imagem.',
+		'cutout.brushHint': 'Pinte para apagar ou trazer os pixels de volta. Em destaque, a suavidade e o pincel ficam junto da imagem.',
 		'cutout.canvasLabel': 'Resultado. Clique ou pinte para mudar a seleção.',
 		'cutout.canvasFallback': 'Pré-visualização do recorte',
 		'cutout.undo': 'Desfazer',
@@ -44,7 +51,7 @@ export const messages = defineMessages(
 	{
 		'tool.cutout.name': 'Cutout',
 		'tool.cutout.desc':
-			'Removes the background or a flat-colored object from a local image and downloads a transparent PNG. The brush fixes what color cannot. The image stays in the browser.',
+			'Removes the background when the image opens, or a flat-colored object, and downloads a transparent PNG. While focused, edge softness and the brush stay on the result. The image stays in the browser.',
 		'cutout.pick': 'Choose image',
 		'cutout.clear': 'Clear',
 		'cutout.dropHint': 'Drop an image or choose a file. You can also paste. The cutout happens in this browser.',
@@ -65,10 +72,17 @@ export const messages = defineMessages(
 		'cutout.feather': 'Edge softness: {value} px',
 		'cutout.brush': 'Brush size: {value} px',
 		'cutout.apply': 'Remove background',
+		'cutout.focus': 'Focus',
+		'cutout.compare': 'Side by side',
+		'cutout.zoom': 'Zoom: {value}×',
+		'cutout.zoomIn': 'Zoom in',
+		'cutout.zoomOut': 'Zoom out',
+		'cutout.zoomHint':
+			'Zoom in to fix a detail. Scroll to move around the image. Space and drag move too. Ctrl and the wheel zoom.',
 		'cutout.backgroundHint':
-			'Removes the color connected to the edges. It works on a flat background. Hair, glass and busy photos need the brush.',
-		'cutout.objectHint': 'Click the object you want to remove. A click selects the connected area of a similar color.',
-		'cutout.brushHint': 'Paint to erase pixels or bring them back. The original colors stay available.',
+			'The background comes off when the image opens, from the color repeated in the corners. Raise the tolerance to include shadow. Hair, glass and a background that does not show in three corners need the brush.',
+		'cutout.objectHint': 'Click a connected area of a similar color. While focused, the tolerance stays with the image.',
+		'cutout.brushHint': 'Paint to erase pixels or bring them back. While focused, edge softness and brush size stay with the image.',
 		'cutout.canvasLabel': 'Result. Click or paint to change the selection.',
 		'cutout.canvasFallback': 'Cutout preview',
 		'cutout.undo': 'Undo',

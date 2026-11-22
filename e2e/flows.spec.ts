@@ -514,6 +514,19 @@ test('cutout: removes a flat background and the object that was clicked', async 
 	});
 	expect(center).toBe(0);
 	await expect(page.locator('#cutout-download')).toBeEnabled();
+	await page.getByRole('radio', { name: 'Erase' }).check();
+	const result = page.locator('#cutout-result');
+	await expect(result).toHaveClass(/focused/);
+	await expect(result.locator('#cutout-feather')).toBeVisible();
+	await expect(result.locator('#cutout-brush')).toBeVisible();
+	const beforeZoom = await page.locator('#cutout-stage').evaluate((canvas) => canvas.getBoundingClientRect().width);
+	await page.locator('#cutout-zoom-in').click();
+	await expect
+		.poll(async () => page.locator('#cutout-stage').evaluate((canvas) => canvas.getBoundingClientRect().width))
+		.toBeGreaterThan(beforeZoom + 4);
+	await page.locator('#cutout-focus').click();
+	await expect(result).not.toHaveClass(/focused/);
+	await expect(result.locator('#cutout-brush')).toHaveCount(0);
 });
 
 test('cutout: rejects a file that is not an image', async ({ page }) => {

@@ -50,7 +50,16 @@
 	let brush = $state(DEFAULT_BRUSH);
 	let removed = $state(0);
 	let canUndo = $state(false);
+	let focused = $state(false);
+	let zoom = $state(1);
+	let viewWidth = $state(0);
+	let spacePan = $state(false);
+	let panning = $state(false);
+	let ring = $state<{ x: number; y: number; diameter: number } | undefined>(undefined);
 	let stage = $state<HTMLCanvasElement | undefined>(undefined);
+	let viewportNode: HTMLDivElement | undefined;
+	let toleranceTimer: ReturnType<typeof setTimeout> | undefined;
+	let toleranceHeld = false;
 
 	let sourcePixels: Uint8ClampedArray | undefined;
 	let hardMask: Uint8Array | undefined;
@@ -63,6 +72,13 @@
 	let strokeStarted = false;
 	let lastPoint: { x: number; y: number } | undefined;
 	let previewQueued = false;
+	let zoomNow = 1;
+	let scheduledLeft = 0;
+	let scheduledTop = 0;
+	let zoomFrame = 0;
+	let panOrigin = { x: 0, y: 0, left: 0, top: 0 };
+
+	const zoomStops = [1, 1.5, 2, 3, 4, 6, 8];
 
 	const loaded = $derived(phase.type === 'ready' || phase.type === 'working' ? phase : undefined);
 	const busy = $derived(phase.type === 'working' || phase.type === 'opening');
@@ -93,10 +109,208 @@
 		canUndo = false;
 		removed = 0;
 		painting = false;
+		ring = undefined;
+		zoom = 1;
+		zoomNow = 1;
+		scheduledLeft = 0;
+		scheduledTop = 0;
+		panning = false;
+	}
+
+	function clearToleranceTimer(): void {
+		if (toleranceTimer !== undefined) {
+			clearTimeout(toleranceTimer);
+			toleranceTimer = undefined;
+		}
+	}
+
+	function clampZoom(value: number): number {
+		if (!Number.isFinite(value)) {
+			return 1;
+		}
+		const rounded = Math.round(value * 10) / 10;
+		if (rounded < 1) {
+			return 1;
+		}
+		if (rounded > 8) {
+			return 8;
+		}
+		return rounded;
+	}
+
+	function maxViewHeight(): number {
+		if (typeof window === 'undefined') {
+			return focused ? 640 : 320;
+		}
+		if (focused) {
+			return Math.min(window.innerHeight * 0.58, 760);
+		}
+		return 320;
+	}
+
+	function frameSize(): { width: number; height: number } {
+		if (imageWidth < 1 || imageHeight < 1 || viewWidth <= 0) {
+			return { width: 0, height: 0 };
+		}
+		const fit = Math.min(viewWidth / imageWidth, maxViewHeight() / imageHeight, 1);
+		const scale = fit * clampZoom(zoom);
+		return {
+			width: Math.max(1, Math.round(imageWidth * scale)),
+			height: Math.max(1, Math.round(imageHeight * scale))
+		};
+	}
+
+	function zoomText(): string {
+		const level = clampZoom(zoom);
+		if (Number.isInteger(level)) {
+			return String(level);
+		}
+		return level.toFixed(1);
+	}
+
+	function applyZoom(next: number, origin: { x: number; y: number } | undefined): void {
+		const previous = zoomNow;
+		const level = clampZoom(next);
+		if (level === previous) {
+			return;
+		}
+		const node = viewportNode;
+		let originX = 0;
+		let originY = 0;
+		if (node !== undefined) {
+			if (zoomFrame === 0) {
+				scheduledLeft = node.scrollLeft;
+				scheduledTop = node.scrollTop;
+			}
+			if (origin === undefined) {
+				originX = node.clientWidth / 2;
+				originY = node.clientHeight / 2;
+			} else {
+				originX = origin.x;
+				originY = origin.y;
+			}
+			const imageX = (scheduledLeft + originX) / previous;
+			const imageY = (scheduledTop + originY) / previous;
+			scheduledLeft = imageX * level - originX;
+			scheduledTop = imageY * level - originY;
+		}
+		zoom = level;
+		zoomNow = level;
+		if (node === undefined || zoomFrame !== 0) {
+			return;
+		}
+		zoomFrame = requestAnimationFrame(() => {
+			zoomFrame = 0;
+			const current = viewportNode;
+			if (current === undefined) {
+				return;
+			}
+			current.scrollLeft = scheduledLeft;
+			current.scrollTop = scheduledTop;
+		});
+	}
+
+	function stepZoom(direction: number): void {
+		const current = zoomNow;
+		if (direction > 0) {
+			for (let index = 0; index < zoomStops.length; index += 1) {
+				const stop = zoomStops[index];
+				if (stop !== undefined && stop > current + 0.05) {
+					applyZoom(stop, undefined);
+					return;
+				}
+			}
+			return;
+		}
+		for (let index = zoomStops.length - 1; index >= 0; index -= 1) {
+			const stop = zoomStops[index];
+			if (stop !== undefined && stop < current - 0.05) {
+				applyZoom(stop, undefined);
+				return;
+			}
+		}
+	}
+
+	function onZoomInput(event: Event): void {
+		const input = event.currentTarget;
+		if (!(input instanceof HTMLInputElement)) {
+			return;
+		}
+		applyZoom(Number(input.value), undefined);
+	}
+
+	function onViewportWheel(event: WheelEvent): void {
+		if (!event.ctrlKey && !event.metaKey) {
+			return;
+		}
+		const node = viewportNode;
+		if (node === undefined) {
+			return;
+		}
+		event.preventDefault();
+		const rect = node.getBoundingClientRect();
+		const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
+		applyZoom(zoomNow * factor, {
+			x: event.clientX - rect.left,
+			y: event.clientY - rect.top
+		});
+	}
+
+	function onSpaceDown(event: KeyboardEvent): void {
+		if (event.key !== ' ' || event.repeat || loaded === undefined) {
+			return;
+		}
+		const target = event.target;
+		if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLButtonElement) {
+			return;
+		}
+		spacePan = true;
+		event.preventDefault();
+	}
+
+	function onSpaceUp(event: KeyboardEvent): void {
+		if (event.key !== ' ') {
+			return;
+		}
+		spacePan = false;
+	}
+
+	function watchViewport(node: HTMLDivElement): () => void {
+		viewportNode = node;
+		let last = -1;
+		const measure = (): void => {
+			const next = node.clientWidth;
+			if (next === last) {
+				return;
+			}
+			last = next;
+			viewWidth = next;
+		};
+		const observer = new ResizeObserver(() => {
+			measure();
+		});
+		observer.observe(node);
+		measure();
+		const wheel = (event: WheelEvent): void => {
+			onViewportWheel(event);
+		};
+		node.addEventListener('wheel', wheel, { passive: false });
+		return () => {
+			observer.disconnect();
+			node.removeEventListener('wheel', wheel);
+			if (viewportNode === node) {
+				viewportNode = undefined;
+			}
+		};
 	}
 
 	onDestroy(() => {
 		job += 1;
+		clearToleranceTimer();
+		if (zoomFrame !== 0) {
+			cancelAnimationFrame(zoomFrame);
+			zoomFrame = 0;
+		}
 		releaseLoaded();
 	});
 
@@ -163,6 +377,7 @@
 	async function openImage(file: File): Promise<void> {
 		const token = ++job;
 		notice = undefined;
+		clearToleranceTimer();
 		releaseLoaded();
 		const admission = checkCutoutFile({ name: file.name, type: file.type, size: file.size });
 		if (!admission.ok) {
@@ -210,6 +425,20 @@
 			hardMask = opaqueMask(nextWidth, nextHeight);
 			undoMask = undefined;
 			canUndo = false;
+			phase = { type: 'working', file, url, width: nextWidth, height: nextHeight };
+			await tick();
+			await new Promise((resolve) => {
+				setTimeout(resolve, 0);
+			});
+			if (token !== job || sourcePixels === undefined) {
+				return;
+			}
+			remember();
+			hardMask = removeEdgeBackground(sourcePixels, imageWidth, imageHeight, Number(tolerance));
+			if (token !== job) {
+				return;
+			}
+			focused = mode !== 'background';
 			phase = { type: 'ready', file, url, width: nextWidth, height: nextHeight };
 			await tick();
 			paintPreview(true);
@@ -268,8 +497,81 @@
 	function clear(): void {
 		job += 1;
 		notice = undefined;
+		clearToleranceTimer();
+		toleranceHeld = false;
+		focused = false;
 		releaseLoaded();
 		phase = { type: 'empty' };
+	}
+
+	function stageClass(): string {
+		if (spacePan || panning) {
+			return 'pan';
+		}
+		if (mode === 'object') {
+			return 'aim';
+		}
+		if (mode === 'erase' || mode === 'restore') {
+			return 'brush';
+		}
+		return '';
+	}
+
+	function placeRing(event: PointerEvent): void {
+		if (mode !== 'erase' && mode !== 'restore') {
+			ring = undefined;
+			return;
+		}
+		const canvas = stage;
+		if (canvas === undefined || canvas.width < 1) {
+			ring = undefined;
+			return;
+		}
+		const rect = canvas.getBoundingClientRect();
+		if (rect.width <= 0) {
+			ring = undefined;
+			return;
+		}
+		const scale = rect.width / canvas.width;
+		ring = {
+			x: event.clientX - rect.left,
+			y: event.clientY - rect.top,
+			diameter: Math.max(2, Number(brush) * 2 * scale)
+		};
+	}
+
+	function onToleranceDown(): void {
+		if (mode !== 'background' || busy || toleranceHeld) {
+			return;
+		}
+		clearToleranceTimer();
+		remember();
+		toleranceHeld = true;
+	}
+
+	function onToleranceUp(): void {
+		toleranceHeld = false;
+	}
+
+	function scheduleBackground(): void {
+		if (mode !== 'background') {
+			return;
+		}
+		clearToleranceTimer();
+		toleranceTimer = setTimeout(() => {
+			toleranceTimer = undefined;
+			const pixels = sourcePixels;
+			if (mode !== 'background' || pixels === undefined) {
+				return;
+			}
+			const token = job;
+			const next = removeEdgeBackground(pixels, imageWidth, imageHeight, Number(tolerance));
+			if (token !== job || sourcePixels !== pixels) {
+				return;
+			}
+			hardMask = next;
+			paintPreview(true);
+		}, 40);
 	}
 
 	async function applyBackground(): Promise<void> {
@@ -278,7 +580,8 @@
 		if (pixels === undefined || hardMask === undefined || current.type !== 'ready') {
 			return;
 		}
-		const token = ++job;
+		clearToleranceTimer();
+		const token = job;
 		remember();
 		phase = { type: 'working', file: current.file, url: current.url, width: current.width, height: current.height };
 		await tick();
@@ -288,11 +591,10 @@
 		if (token !== job) {
 			return;
 		}
-		const next = removeEdgeBackground(pixels, imageWidth, imageHeight, Number(tolerance));
+		hardMask = removeEdgeBackground(pixels, imageWidth, imageHeight, Number(tolerance));
 		if (token !== job) {
 			return;
 		}
-		hardMask = next;
 		phase = { type: 'ready', file: current.file, url: current.url, width: current.width, height: current.height };
 		paintPreview(true);
 	}
@@ -348,7 +650,27 @@
 		}
 	}
 
+	function startPan(event: PointerEvent): void {
+		const node = viewportNode;
+		if (node === undefined) {
+			return;
+		}
+		panning = true;
+		painting = false;
+		ring = undefined;
+		panOrigin = { x: event.clientX, y: event.clientY, left: node.scrollLeft, top: node.scrollTop };
+		event.preventDefault();
+		const canvas = stage;
+		if (canvas !== undefined) {
+			canvas.setPointerCapture(event.pointerId);
+		}
+	}
+
 	function onPointerDown(event: PointerEvent): void {
+		if (event.button === 1 || spacePan) {
+			startPan(event);
+			return;
+		}
 		if (busy || hardMask === undefined || mode === 'background') {
 			return;
 		}
@@ -363,6 +685,7 @@
 		painting = true;
 		strokeStarted = false;
 		lastPoint = point;
+		placeRing(event);
 		if (mode === 'erase' || mode === 'restore') {
 			remember();
 			strokeStarted = true;
@@ -372,6 +695,18 @@
 	}
 
 	function onPointerMove(event: PointerEvent): void {
+		if (panning) {
+			const node = viewportNode;
+			if (node === undefined) {
+				return;
+			}
+			node.scrollLeft = panOrigin.left - (event.clientX - panOrigin.x);
+			node.scrollTop = panOrigin.top - (event.clientY - panOrigin.y);
+			scheduledLeft = node.scrollLeft;
+			scheduledTop = node.scrollTop;
+			return;
+		}
+		placeRing(event);
 		if (!painting || lastPoint === undefined || (mode !== 'erase' && mode !== 'restore')) {
 			return;
 		}
@@ -385,6 +720,10 @@
 	}
 
 	function onPointerUp(event: PointerEvent): void {
+		if (panning) {
+			panning = false;
+			return;
+		}
 		if (!painting) {
 			return;
 		}
@@ -432,7 +771,7 @@
 	}
 </script>
 
-<svelte:window onpaste={onPaste} />
+<svelte:window onpaste={onPaste} onkeydown={onSpaceDown} onkeyup={onSpaceUp} />
 
 <div class="stack">
 	<div class="panel">
@@ -489,42 +828,19 @@
 	{/if}
 
 	{#if loaded}
-		<div class="compare">
-			<section class="panel">
-				<div class="panel-head"><span>{t('cutout.original')}</span></div>
-				<div class="preview">
-					<img src={loaded.url} alt={t('cutout.original')} />
-				</div>
-				<p class="small-text muted">{loaded.file.name}</p>
-				<p class="small-text">{loaded.width} × {loaded.height}</p>
-			</section>
-			<section class="panel">
-				<div class="panel-head">
-					<span>{t('cutout.result')}</span>
-					<button id="cutout-download" type="button" class="btn small primary" onclick={downloadPng} disabled={busy}>
-						{t('cutout.download')}
-					</button>
-				</div>
-				<div class="preview checker">
-					<canvas
-						id="cutout-stage"
-						bind:this={stage}
-						class={mode === 'background' ? '' : 'aim'}
-						aria-label={t('cutout.canvasLabel')}
-						onpointerdown={onPointerDown}
-						onpointermove={onPointerMove}
-						onpointerup={onPointerUp}
-						onpointercancel={onPointerUp}
-					>
-						{t('cutout.canvasFallback')}
-					</canvas>
-				</div>
-				<p id="cutout-removed" class="small-text" aria-live="polite">{t('cutout.removed', { percent: removed })}</p>
-			</section>
-		</div>
-
-		<div class="panel">
-			<Segmented name="cutout-mode" legend={t('cutout.mode')} bind:value={mode} options={modeOptions()} />
+		{#snippet tools()}
+			<Segmented
+				name="cutout-mode"
+				legend={t('cutout.mode')}
+				bind:value={mode}
+				options={modeOptions()}
+				onchange={(value) => {
+					focused = value !== 'background';
+					if (value !== 'erase' && value !== 'restore') {
+						ring = undefined;
+					}
+				}}
+			/>
 			{#if mode === 'background' || mode === 'object'}
 				<div class="field">
 					<label for="cutout-tolerance">{t('cutout.tolerance', { value: tolerance })}</label>
@@ -536,6 +852,10 @@
 						step="1"
 						bind:value={tolerance}
 						disabled={busy}
+						onpointerdown={onToleranceDown}
+						onpointerup={onToleranceUp}
+						onpointercancel={onToleranceUp}
+						oninput={scheduleBackground}
 					/>
 				</div>
 			{/if}
@@ -578,7 +898,123 @@
 					{t('cutout.reset')}
 				</button>
 			</div>
+		{/snippet}
+
+		<div class={['compare', { focused }]}>
+			<section class="panel original">
+				<div class="panel-head"><span>{t('cutout.original')}</span></div>
+				<div class="preview">
+					<img src={loaded.url} alt={t('cutout.original')} />
+				</div>
+				<p class="small-text muted">{loaded.file.name}</p>
+				<p class="small-text">{loaded.width} × {loaded.height}</p>
+			</section>
+			<section id="cutout-result" class={['panel', 'result', { focused }]}>
+				<div class="panel-head">
+					<span>{t('cutout.result')}</span>
+					<div class="row tight">
+						<button
+							id="cutout-focus"
+							type="button"
+							class="btn small"
+							aria-pressed={focused}
+							onclick={() => {
+								focused = !focused;
+							}}
+						>
+							{focused ? t('cutout.compare') : t('cutout.focus')}
+						</button>
+						<button id="cutout-download" type="button" class="btn small primary" onclick={downloadPng} disabled={busy}>
+							{t('cutout.download')}
+						</button>
+					</div>
+				</div>
+				<div class="preview">
+					<div class="viewport" {@attach watchViewport}>
+						<div
+							class="stage-wrap checker"
+							style:width={frameSize().width > 0 ? `${frameSize().width}px` : undefined}
+							style:height={frameSize().height > 0 ? `${frameSize().height}px` : undefined}
+						>
+							<canvas
+								id="cutout-stage"
+								bind:this={stage}
+								class={stageClass()}
+								aria-label={t('cutout.canvasLabel')}
+								onpointerdown={onPointerDown}
+								onpointermove={onPointerMove}
+								onpointerup={onPointerUp}
+								onpointercancel={onPointerUp}
+								onpointerleave={() => {
+									ring = undefined;
+								}}
+								onauxclick={(event) => {
+									event.preventDefault();
+								}}
+							>
+								{t('cutout.canvasFallback')}
+							</canvas>
+							{#if ring !== undefined}
+								<span
+									class="ring"
+									style:left="{ring.x}px"
+									style:top="{ring.y}px"
+									style:width="{ring.diameter}px"
+									style:height="{ring.diameter}px"
+									aria-hidden="true"
+								></span>
+							{/if}
+						</div>
+					</div>
+				</div>
+				<div class="zoom-controls">
+					<label for="cutout-zoom">{t('cutout.zoom', { value: zoomText() })}</label>
+					<div class="zoom-row">
+						<button
+							id="cutout-zoom-out"
+							type="button"
+							class="btn small"
+							aria-label={t('cutout.zoomOut')}
+							disabled={zoom <= 1 || busy}
+							onclick={() => stepZoom(-1)}
+						>
+							−
+						</button>
+						<input
+							id="cutout-zoom"
+							type="range"
+							min="1"
+							max="8"
+							step="0.1"
+							value={zoom}
+							disabled={busy}
+							oninput={onZoomInput}
+						/>
+						<button
+							id="cutout-zoom-in"
+							type="button"
+							class="btn small"
+							aria-label={t('cutout.zoomIn')}
+							disabled={zoom >= 8 || busy}
+							onclick={() => stepZoom(1)}
+						>
+							+
+						</button>
+					</div>
+					<p class="small-text muted">{t('cutout.zoomHint')}</p>
+				</div>
+				<p id="cutout-removed" class="small-text" aria-live="polite">{t('cutout.removed', { percent: removed })}</p>
+				{#if focused}
+					{@render tools()}
+				{/if}
+			</section>
 		</div>
+
+		{#if !focused}
+			<div class="panel">
+				{@render tools()}
+			</div>
+		{/if}
 	{/if}
 </div>
 
@@ -599,11 +1035,19 @@
 		background: var(--accent-soft);
 	}
 
+	.panel-head {
+		flex-wrap: wrap;
+	}
+
 	.compare {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: 12px;
 		align-items: start;
+	}
+
+	.compare.focused {
+		grid-template-columns: 128px minmax(0, 1fr);
 	}
 
 	.preview {
@@ -615,12 +1059,79 @@
 		background: var(--surface-2);
 	}
 
-	.preview img,
-	.preview canvas {
+	.preview img {
 		max-width: 100%;
 		max-height: 320px;
 		width: auto;
 		height: auto;
+	}
+
+	.compare.focused .original .preview {
+		min-height: 0;
+		padding: 6px;
+	}
+
+	.compare.focused .original img {
+		max-height: 140px;
+	}
+
+	.result .preview {
+		display: block;
+		padding: 0;
+		min-height: 0;
+		min-width: 0;
+	}
+
+	.viewport {
+		width: 100%;
+		min-width: 0;
+		overflow: auto;
+		max-height: 320px;
+		scrollbar-gutter: stable;
+		overscroll-behavior: contain;
+	}
+
+	.compare.focused .result .viewport {
+		max-height: min(58vh, 760px);
+		min-height: 220px;
+	}
+
+	.stage-wrap {
+		position: relative;
+		line-height: 0;
+	}
+
+	.viewport canvas {
+		display: block;
+		width: 100%;
+		height: 100%;
+		max-width: none;
+		max-height: none;
+	}
+
+	.zoom-controls {
+		display: grid;
+		gap: 6px;
+	}
+
+	.zoom-row {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.zoom-row input[type='range'] {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.ring {
+		position: absolute;
+		border-radius: 50%;
+		border: 1.5px solid #1b1b1b;
+		box-shadow: 0 0 0 1px #ffffff;
+		pointer-events: none;
+		transform: translate(-50%, -50%);
 	}
 
 	.checker {
@@ -638,9 +1149,25 @@
 			-10px 0;
 	}
 
-	canvas.aim {
+	canvas.aim,
+	canvas.brush,
+	canvas.pan {
 		cursor: crosshair;
 		touch-action: none;
+	}
+
+	canvas.pan {
+		cursor: grab;
+	}
+
+	canvas.pan:active {
+		cursor: grabbing;
+	}
+
+	.seg-track {
+		display: flex;
+		flex-wrap: wrap;
+		width: 100%;
 	}
 
 	input[type='range'] {
@@ -648,8 +1175,13 @@
 	}
 
 	@media (max-width: 720px) {
-		.compare {
+		.compare,
+		.compare.focused {
 			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.compare.focused .result {
+			order: -1;
 		}
 	}
 </style>

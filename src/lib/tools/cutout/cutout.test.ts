@@ -104,6 +104,47 @@ describe('background and object removal', () => {
 		expect(mask[3 * 6 + 3]).toBe(0);
 	});
 
+	it('removes a soft shadow on a flat background', () => {
+		const pixels = fill(6, 6, 255, 255, 255);
+		paintPixel(pixels, 6, 1, 0, 230, 230, 230);
+		for (let y = 2; y <= 3; y += 1) {
+			for (let x = 2; x <= 3; x += 1) {
+				paintPixel(pixels, 6, x, y, 200, 0, 0);
+			}
+		}
+		const mask = removeEdgeBackground(pixels, 6, 6, 48);
+		expect(mask[1]).toBe(0);
+		expect(mask[2 * 6 + 2]).toBe(255);
+	});
+
+	it('removes the corner color when the subject owns the border', () => {
+		const pixels = fill(8, 8, 200, 20, 20);
+		paintPixel(pixels, 8, 0, 0, 250, 250, 250);
+		paintPixel(pixels, 8, 1, 0, 250, 250, 250);
+		paintPixel(pixels, 8, 0, 1, 250, 250, 250);
+		paintPixel(pixels, 8, 1, 1, 250, 250, 250);
+		paintPixel(pixels, 8, 7, 0, 250, 250, 250);
+		paintPixel(pixels, 8, 0, 7, 250, 250, 250);
+		const mask = removeEdgeBackground(pixels, 8, 8, 20);
+		expect(mask[0]).toBe(0);
+		expect(mask[1]).toBe(0);
+		expect(mask[7]).toBe(0);
+		expect(mask[7 * 8 + 7]).toBe(255);
+		expect(mask[4 * 8 + 4]).toBe(255);
+	});
+
+	it('lets a mixed edge pixel fade instead of staying fully opaque', () => {
+		const pixels = fill(5, 5, 255, 255, 255);
+		paintPixel(pixels, 5, 2, 2, 200, 0, 0);
+		paintPixel(pixels, 5, 2, 1, 225, 225, 225);
+		const mask = removeEdgeBackground(pixels, 5, 5, 30);
+		expect(mask[0]).toBe(0);
+		expect(mask[2 * 5 + 2]).toBe(255);
+		const fringe = mask[1 * 5 + 2] ?? 0;
+		expect(fringe).toBeGreaterThan(0);
+		expect(fringe).toBeLessThan(255);
+	});
+
 	it('removes only the connected object that was clicked', () => {
 		const pixels = fill(8, 8, 255, 255, 255);
 		paintPixel(pixels, 8, 1, 1, 10, 180, 40);
