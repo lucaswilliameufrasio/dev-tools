@@ -2,8 +2,8 @@ import { defineMessages } from '#lib/i18n/define.js';
 
 export const messages = defineMessages(
 	{
-		'tool.qr.name': 'QR Code',
-		'tool.qr.desc': 'Gere QR Codes (SVG e PNG) e leia QR Codes de imagens, tudo no navegador.',
+		'tool.qr.name': 'QR Code e código de barras',
+		'tool.qr.desc': 'Gere QR Codes (SVG e PNG) e leia QR Codes e códigos de barras pela câmera ou de imagens, tudo no navegador.',
 		'qr.mode': 'Modo',
 		'qr.modeGenerate': 'Gerar',
 		'qr.modeRead': 'Ler',
@@ -42,23 +42,38 @@ export const messages = defineMessages(
 		'qr.downloadPng': 'Baixar PNG',
 		'qr.copySvg': 'Copiar SVG',
 		'qr.errPng': 'Não foi possível criar o PNG neste navegador.',
-		'qr.readTitle': 'Imagem com QR Code',
+		'qr.readTitle': 'Câmera ou imagem com o código',
 		'qr.pick': 'Escolher imagem',
 		'qr.dropHint': 'Arraste uma imagem aqui, cole (Ctrl+V) ou escolha um arquivo.',
-		'qr.dropLabel': 'Área para soltar ou colar uma imagem com QR Code',
+		'qr.dropLabel': 'Área para soltar ou colar uma imagem com um código',
 		'qr.readPreviewAlt': 'Imagem selecionada para leitura',
 		'qr.decoded': 'Conteúdo lido',
-		'qr.errNoQr': 'Nenhum QR Code encontrado na imagem. Use uma imagem nítida, com o código inteiro visível e boa iluminação.',
+		'qr.errNoCode': 'Nenhum QR Code ou código de barras encontrado na imagem. Use uma imagem nítida, com o código inteiro visível e boa iluminação.',
 		'qr.errNotImage': 'O arquivo não é uma imagem que o navegador consiga abrir.',
 		'qr.urlNotice':
 			'O conteúdo parece um link. Ele é mostrado como texto e não é aberto automaticamente; confira o endereço antes de abrir.',
 		'qr.openLink': 'Abrir link',
 		'qr.openedLink': 'Link (abre em nova aba)',
-		'qr.reading': 'Lendo imagem...'
+		'qr.reading': 'Lendo imagem...',
+		'qr.errScanner': 'Não foi possível carregar o leitor. Verifique a conexão e tente de novo.',
+		'qr.formats':
+			'Lê QR Code, Data Matrix, Aztec, PDF417, EAN, UPC, Code 128, Code 39, Code 93, Codabar, ITF (boleto) e DataBar.',
+		'qr.camera': 'Câmera',
+		'qr.camStart': 'Usar câmera',
+		'qr.camStop': 'Parar câmera',
+		'qr.camStarting': 'Abrindo a câmera. Se o navegador pedir, permita o acesso.',
+		'qr.camLabel': 'Imagem da câmera',
+		'qr.camHint':
+			'Aponte para o código e mantenha-o inteiro no quadro. A câmera para assim que ele for lido, e nenhuma imagem sai deste aparelho.',
+		'qr.camDenied': 'O acesso à câmera foi negado. Libere a câmera para este site nas permissões do navegador ou escolha uma imagem.',
+		'qr.camNotFound': 'Nenhuma câmera encontrada. Conecte uma ou escolha uma imagem.',
+		'qr.camInUse': 'A câmera não respondeu. Feche outros apps que a estejam usando e tente de novo.',
+		'qr.camUnsupported': 'Este navegador não oferece acesso à câmera nesta página. Escolha uma imagem.',
+		'qr.camGeneric': 'Não foi possível abrir a câmera. Tente de novo ou escolha uma imagem.'
 	},
 	{
-		'tool.qr.name': 'QR Code',
-		'tool.qr.desc': 'Generate QR codes (SVG and PNG) and read QR codes from images, all in the browser.',
+		'tool.qr.name': 'QR code and barcode',
+		'tool.qr.desc': 'Generate QR codes (SVG and PNG) and read QR codes and barcodes with the camera or from images, all in the browser.',
 		'qr.mode': 'Mode',
 		'qr.modeGenerate': 'Generate',
 		'qr.modeRead': 'Read',
@@ -97,18 +112,33 @@ export const messages = defineMessages(
 		'qr.downloadPng': 'Download PNG',
 		'qr.copySvg': 'Copy SVG',
 		'qr.errPng': 'Could not create the PNG in this browser.',
-		'qr.readTitle': 'Image with QR code',
+		'qr.readTitle': 'Camera or image with the code',
 		'qr.pick': 'Choose image',
 		'qr.dropHint': 'Drop an image here, paste it (Ctrl+V) or choose a file.',
-		'qr.dropLabel': 'Area to drop or paste an image with a QR code',
+		'qr.dropLabel': 'Area to drop or paste an image with a code',
 		'qr.readPreviewAlt': 'Image selected for reading',
 		'qr.decoded': 'Decoded content',
-		'qr.errNoQr': 'No QR code found in the image. Use a sharp image with the whole code visible and good lighting.',
+		'qr.errNoCode': 'No QR code or barcode found in the image. Use a sharp image with the whole code visible and good lighting.',
 		'qr.errNotImage': 'The file is not an image the browser can open.',
 		'qr.urlNotice':
 			'The content looks like a link. It is shown as text and never opened automatically; check the address before opening.',
 		'qr.openLink': 'Open link',
 		'qr.openedLink': 'Link (opens in a new tab)',
-		'qr.reading': 'Reading image...'
+		'qr.reading': 'Reading image...',
+		'qr.errScanner': 'Could not load the reader. Check the connection and try again.',
+		'qr.formats':
+			'Reads QR Code, Data Matrix, Aztec, PDF417, EAN, UPC, Code 128, Code 39, Code 93, Codabar, ITF and DataBar.',
+		'qr.camera': 'Camera',
+		'qr.camStart': 'Use camera',
+		'qr.camStop': 'Stop camera',
+		'qr.camStarting': 'Opening the camera. If the browser asks, allow access.',
+		'qr.camLabel': 'Camera view',
+		'qr.camHint':
+			'Point at the code and keep all of it in the frame. The camera stops as soon as it is read, and no image leaves this device.',
+		'qr.camDenied': 'Camera access was denied. Allow the camera for this site in the browser permissions or choose an image.',
+		'qr.camNotFound': 'No camera found. Connect one or choose an image.',
+		'qr.camInUse': 'The camera did not respond. Close other apps that may be using it and try again.',
+		'qr.camUnsupported': 'This browser does not offer camera access on this page. Choose an image.',
+		'qr.camGeneric': 'Could not open the camera. Try again or choose an image.'
 	}
 );

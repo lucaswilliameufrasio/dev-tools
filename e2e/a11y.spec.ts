@@ -31,3 +31,15 @@ for (const path of PAGES) {
 		}
 	});
 }
+
+test('no serious accessibility violations or overflow while reading a code', async ({ page }) => {
+	await open(page, '/qr');
+	await page.getByRole('radio', { name: 'Read', exact: true }).check({ force: true });
+	await expect(page.getByRole('button', { name: 'Use camera' })).toBeVisible();
+	const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+	expect(results.violations.map((violation) => violation.id)).toEqual([]);
+	const overflow = await page.evaluate(
+		() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+	);
+	expect(overflow).toBeLessThanOrEqual(0);
+});

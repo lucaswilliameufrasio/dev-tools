@@ -10,6 +10,7 @@ Jornadas principais. As demais ferramentas têm um fluxo em `e2e/flows.spec.ts` 
 | Hashes lentos em worker/WebAssembly (gerar, verificar, cancelar) | [slow-hashes-worker.md](slow-hashes-worker.md) | `e2e/flows.spec.ts` |
 | JWT assinar e verificar | [jwt-sign-verify.md](jwt-sign-verify.md) | `e2e/flows.spec.ts` |
 | QR: gerar PNG e ler de volta | [qr-roundtrip.md](qr-roundtrip.md) | `e2e/flows.spec.ts` |
+| Ler QR e código de barras (câmera, imagem, offline) | [scan-codes.md](scan-codes.md) | `e2e/scan.spec.ts` |
 | JSON para código (11 linguagens) | [json-to-code.md](json-to-code.md) | `e2e/flows.spec.ts` |
 | Layout e acessibilidade em todas as rotas | [layout-and-accessibility.md](layout-and-accessibility.md) | `e2e/layout.spec.ts`, `e2e/a11y.spec.ts` |
 

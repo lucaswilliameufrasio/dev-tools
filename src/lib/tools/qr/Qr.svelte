@@ -5,6 +5,7 @@
 	import CopyButton from '#lib/ui/CopyButton.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 	import Segmented from '#lib/ui/Segmented.svelte';
+	import QrRead from './QrRead.svelte';
 	import {
 		buildVcard,
 		buildWifi,
@@ -13,7 +14,6 @@
 		isErrorLevel,
 		isInverted,
 		isWifiSecurity,
-		looksLikeUrl,
 		MARGIN_RANGE,
 		MIN_CONTRAST,
 		normalizeOptions,
@@ -28,13 +28,6 @@
 		| { kind: 'empty' }
 		| { kind: 'error'; message: 'tooLong' | 'generic' }
 		| { kind: 'ok'; svg: string };
-	type ReadState =
-		| { kind: 'idle' }
-		| { kind: 'busy' }
-		| { kind: 'error'; message: 'noQr' | 'notImage' }
-		| { kind: 'ok'; text: string; preview: string };
-
-	const MAX_READ_DIMENSION = 2000;
 
 	let mode = $state<Mode>('generate');
 	let preset = $state<Preset>('url');
@@ -56,10 +49,6 @@
 	let rendered = $state<Rendered>({ kind: 'empty' });
 	let pngFailed = $state(false);
 	let sequence = 0;
-
-	let readState = $state<ReadState>({ kind: 'idle' });
-	let linkOpenedFor = $state<string | undefined>(undefined);
-	let dragging = $state(false);
 
 	const content = $derived.by(() => {
 		switch (preset) {
@@ -155,71 +144,7 @@
 			pngFailed = true;
 		}
 	}
-
-	async function readFile(file: File): Promise<void> {
-		readState = { kind: 'busy' };
-		linkOpenedFor = undefined;
-		const preview = URL.createObjectURL(file);
-		try {
-			const bitmap = await createImageBitmap(file);
-			const scale = Math.min(1, MAX_READ_DIMENSION / Math.max(bitmap.width, bitmap.height));
-			const width = Math.max(1, Math.round(bitmap.width * scale));
-			const height = Math.max(1, Math.round(bitmap.height * scale));
-			const canvas = document.createElement('canvas');
-			canvas.width = width;
-			canvas.height = height;
-			const context = canvas.getContext('2d', { willReadFrequently: true });
-			if (!context) {
-				readState = { kind: 'error', message: 'notImage' };
-				return;
-			}
-			context.drawImage(bitmap, 0, 0, width, height);
-			bitmap.close();
-			const data = context.getImageData(0, 0, width, height);
-			// Only needed when reading a code, so it is loaded on demand.
-			const { default: jsQR } = await import('jsqr');
-			const found = jsQR(data.data, width, height, { inversionAttempts: 'attemptBoth' });
-			if (found) {
-				readState = { kind: 'ok', text: found.data, preview };
-			} else {
-				readState = { kind: 'error', message: 'noQr' };
-			}
-		} catch {
-			readState = { kind: 'error', message: 'notImage' };
-		}
-	}
-
-	function onPick(event: Event & { currentTarget: HTMLInputElement }): void {
-		const file = event.currentTarget.files?.[0];
-		if (file) {
-			void readFile(file);
-		}
-		event.currentTarget.value = '';
-	}
-
-	function onDrop(event: DragEvent): void {
-		event.preventDefault();
-		dragging = false;
-		const file = event.dataTransfer?.files[0];
-		if (file) {
-			void readFile(file);
-		}
-	}
-
-	function onPaste(event: ClipboardEvent): void {
-		if (mode !== 'read') {
-			return;
-		}
-		const items = event.clipboardData?.files;
-		const file = items?.[0];
-		if (file) {
-			event.preventDefault();
-			void readFile(file);
-		}
-	}
 </script>
-
-<svelte:window onpaste={onPaste} />
 
 <div class="stack">
 	<Segmented
@@ -405,62 +330,7 @@
 			{/if}
 		</div>
 	{:else}
-		<div class="panel">
-			<div class="panel-head">
-				<span>{t('qr.readTitle')}</span>
-				<label class="btn small file-pick">
-					{t('qr.pick')}
-					<input type="file" accept="image/*" onchange={onPick} />
-				</label>
-			</div>
-			<div
-				class="dropzone"
-				class:dragging
-				role="group"
-				aria-label={t('qr.dropLabel')}
-				ondragover={(event) => {
-					event.preventDefault();
-					dragging = true;
-				}}
-				ondragleave={() => (dragging = false)}
-				ondrop={onDrop}
-			>
-				<span class="muted">{t('qr.dropHint')}</span>
-			</div>
-		</div>
-
-		{#if readState.kind === 'busy'}
-			<Notice tone="info">{t('qr.reading')}</Notice>
-		{:else if readState.kind === 'error'}
-			<Notice tone="error">
-				{readState.message === 'noQr' ? t('qr.errNoQr') : t('qr.errNotImage')}
-			</Notice>
-		{:else if readState.kind === 'ok'}
-			{@const decoded = readState.text}
-			<div class="panel">
-				<div class="panel-head">
-					<label for="qr-decoded">{t('qr.decoded')}</label>
-					<CopyButton value={decoded} />
-				</div>
-				<textarea id="qr-decoded" class="area" readonly rows="4" value={decoded} spellcheck="false"
-				></textarea>
-				{#if looksLikeUrl(decoded)}
-					<Notice tone="info">{t('qr.urlNotice')}</Notice>
-					{#if linkOpenedFor === decoded}
-						<a href={decoded.trim()} target="_blank" rel="noopener noreferrer" class="mono">
-							{t('qr.openedLink')}: {decoded.trim()}
-						</a>
-					{:else}
-						<div>
-							<button type="button" class="btn small" onclick={() => (linkOpenedFor = decoded)}>
-								{t('qr.openLink')}
-							</button>
-						</div>
-					{/if}
-				{/if}
-				<img class="read-img" src={readState.preview} alt={t('qr.readPreviewAlt')} />
-			</div>
-		{/if}
+		<QrRead />
 	{/if}
 </div>
 
@@ -478,28 +348,5 @@
 		max-width: 100%;
 		height: auto;
 		image-rendering: pixelated;
-	}
-
-	.read-img {
-		max-width: 100%;
-		max-height: 280px;
-		object-fit: contain;
-		align-self: center;
-	}
-
-	.dropzone {
-		display: grid;
-		place-items: center;
-		min-height: 110px;
-		padding: 16px;
-		text-align: center;
-		border: 2px dashed var(--line);
-		border-radius: var(--radius);
-		background: var(--surface-2);
-	}
-
-	.dropzone.dragging {
-		border-color: var(--accent);
-		background: var(--accent-soft);
 	}
 </style>
