@@ -218,7 +218,7 @@ export const TOOLS: ToolDefinition[] = [
 		id: 'qr',
 		group: 'generate',
 		glyph: 'qr',
-		keywords: ['qr', 'qrcode', 'barcode', 'codigo', 'ler', 'scan']
+		keywords: ['qr', 'qrcode', 'barcode', 'codigo de barras', 'ean', 'boleto', 'camera', 'ler', 'scan']
 	},
 	{
 		id: 'image',

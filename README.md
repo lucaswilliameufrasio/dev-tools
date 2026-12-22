@@ -11,7 +11,7 @@ Interface em português (BR) e inglês. Funciona offline como PWA depois do prim
 | Converter | Base64 (texto, arquivos, Base64URL), URL encode, bases numéricas, estilos de texto, cores (com contraste), timestamp, JSON/YAML/TOML/CSV, escape e unescape (HTML, JSON, JS, Unicode, XML, CSV), imagem (data URI, converter, comprimir), recorte (tira o fundo pela cor dos cantos ao abrir, remove um objeto clicado e baixa PNG; o resultado aproxima até 8× para pintar um detalhe), vídeo (comprimir e redimensionar; a página mostra os codecs de entrada e de saída deste navegador, até 50 MB e 2 minutos), áudio (corte, volume, normalização e fade; a página mostra os codecs que este navegador abre e a saída WAV PCM, até 25 MB e 10 minutos), ruído (reduz ruído de áudio para WAV e, num vídeo, o chiado da imagem e da trilha; regravar o vídeo leva o tempo do clipe), linhas (ordenar, deduplicar, slug…) |
 | Inspecionar | JSON, regex (em worker com timeout), diff de texto, cron (explicação e próximas execuções), inspetor Unicode |
 | Segurança | JWT (decodificar, verificar e assinar HS/RS/PS/ES), hash e HMAC (MD5, SHA-1/256/384/512), bcrypt, argon2 (id/i/d, WebAssembly em worker), senhas, anonimizar (JSON, JSONL, YAML, TOML, CSV e texto; e-mails, documentos, IPs e segredos viram marcadores fictícios, até 1 MB) |
-| Gerar | UUID v4/v7 e ULID, QR code (gerar e ler) |
+| Gerar | UUID v4/v7 e ULID, QR code e código de barras (gera QR; lê QR, EAN, Code 128, ITF de boleto e outros pela câmera ou de uma imagem) |
 | Dados de teste | CPF e CNPJ (inclusive alfanumérico), placas (antiga e Mercosul), cartões fictícios (Luhn) |
 | Código | JSON para tipos (TypeScript, Go, Rust, Dart, Kotlin, Swift, C#, Java, Python, Zod, JSON Schema), formatador de SQL |
 | Referência | calculadora CIDR (IPv4/IPv6), chmod/umask, códigos HTTP |
@@ -23,6 +23,7 @@ Aperte `Ctrl/⌘ K` em qualquer tela para buscar uma ferramenta.
 - Não há backend, análise de uso nem cookies.
 - Hash e HMAC usam a Web Crypto API (MD5 tem implementação própria, pois a API não o oferece); UUID, ULID e senhas usam `crypto.getRandomValues`.
 - O CSP (`default-src 'none'`, `connect-src 'self'`, `media-src blob:`) faz o navegador bloquear qualquer requisição para fora da própria origem. `blob:` só libera o áudio e o vídeo que a própria página acabou de gerar.
+- A câmera só é usada no leitor de códigos, depois que você toca em "Usar câmera". Os quadros são lidos num worker da própria página e descartados; a câmera desliga ao ler um código, ao parar ou ao trocar de aba.
 - Para conferir: abra a aba Rede nas ferramentas do desenvolvedor e use qualquer ferramenta.
 
 ## Desenvolvimento
