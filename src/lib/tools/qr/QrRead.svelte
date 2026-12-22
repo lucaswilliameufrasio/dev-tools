@@ -14,7 +14,7 @@
 		type ScannedCode
 	} from './codes';
 	import { looksLikeUrl } from './qr';
-	import { createScanner, type Scanner } from './scanRunner';
+	import { createScanner, type Scanner, type ScanOutcome } from './scanRunner';
 
 	type ReadState =
 		| { kind: 'idle' }
@@ -76,9 +76,14 @@
 		return session;
 	}
 
-	function getScanner(): Scanner {
-		scanner ??= createScanner();
-		return scanner;
+	/** Reads an image; a browser that cannot run the worker counts as a failure. */
+	async function scan(image: ImageData): Promise<ScanOutcome> {
+		try {
+			scanner ??= createScanner();
+			return await scanner.scan(image);
+		} catch {
+			return { ok: false };
+		}
 	}
 
 	function dropScanner(): void {
@@ -93,8 +98,9 @@
 	});
 
 	async function imagePixels(file: File): Promise<ImageData | undefined> {
+		let bitmap: ImageBitmap | undefined;
 		try {
-			const bitmap = await createImageBitmap(file);
+			bitmap = await createImageBitmap(file);
 			const { width, height } = fitWithin(bitmap.width, bitmap.height, MAX_IMAGE_DIMENSION);
 			const canvas = document.createElement('canvas');
 			canvas.width = width;
@@ -107,10 +113,11 @@
 			context.fillStyle = '#ffffff';
 			context.fillRect(0, 0, width, height);
 			context.drawImage(bitmap, 0, 0, width, height);
-			bitmap.close();
 			return context.getImageData(0, 0, width, height);
 		} catch {
 			return undefined;
+		} finally {
+			bitmap?.close();
 		}
 	}
 
@@ -124,7 +131,7 @@
 			transition({ kind: 'error', message: 'notImage' });
 			return;
 		}
-		const outcome = await getScanner().scan(pixels);
+		const outcome = await scan(pixels);
 		if (mine !== session) {
 			return;
 		}
@@ -144,8 +151,9 @@
 			transition({ kind: 'cameraError', problem: 'unsupported' });
 			return;
 		}
+		let stream: MediaStream | undefined;
 		try {
-			const stream = await navigator.mediaDevices.getUserMedia({
+			stream = await navigator.mediaDevices.getUserMedia({
 				audio: false,
 				video: {
 					...(cameraId === undefined
@@ -162,13 +170,19 @@
 			const track = stream.getVideoTracks()[0];
 			track?.addEventListener('ended', () => {
 				if (mine === session) {
-					transition({ kind: 'cameraError', problem: 'inUse' });
+					begin({ kind: 'cameraError', problem: 'inUse' });
 				}
 			});
 			// Names are only available after the permission is granted.
 			const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
 			if (mine !== session) {
 				stopStream(stream);
+				return;
+			}
+			// The tab may have been left while the permission was being asked.
+			if (document.visibilityState === 'hidden') {
+				stopStream(stream);
+				begin({ kind: 'idle' });
 				return;
 			}
 			transition({
@@ -178,6 +192,9 @@
 				cameraId: track?.getSettings().deviceId ?? ''
 			});
 		} catch (error) {
+			if (stream !== undefined) {
+				stopStream(stream);
+			}
 			if (mine === session) {
 				transition({ kind: 'cameraError', problem: cameraProblem(error) });
 			}
@@ -211,7 +228,7 @@
 					canvas.height = height;
 				}
 				context.drawImage(video, 0, 0, width, height);
-				const outcome = await getScanner().scan(context.getImageData(0, 0, width, height));
+				const outcome = await scan(context.getImageData(0, 0, width, height));
 				if (mine !== session) {
 					return;
 				}

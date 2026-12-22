@@ -90,6 +90,24 @@ test('scan: a denied camera explains how to recover', async ({ page }) => {
 	await expect(page.getByRole('button', { name: 'Use camera' })).toBeEnabled();
 });
 
+test('scan: a browser that cannot start the reader gets an error, not a frozen page', async ({ page }) => {
+	await page.addInitScript(() => {
+		Object.defineProperty(window, 'Worker', {
+			value: class {
+				constructor() {
+					throw new Error('blocked');
+				}
+			}
+		});
+	});
+	const { png } = await symbol('7891000315507', 'EAN13', 3);
+	await readMode(page);
+	await page
+		.locator('input[type="file"]')
+		.setInputFiles({ name: 'code.png', mimeType: 'image/png', buffer: png });
+	await expect(page.getByRole('alert')).toContainText('Could not load the reader');
+});
+
 test.describe('scan with a camera', () => {
 	test.skip(({ browserName }) => browserName !== 'chromium', 'only Chromium can play a file as the camera');
 
@@ -145,13 +163,40 @@ test.describe('scan with a camera', () => {
 		});
 	}
 
+	const BLANK = Buffer.concat([
+		Buffer.from('YUV4MPEG2 W640 H480 F10:1 Ip A1:1 C420jpeg\nFRAME\n'),
+		Buffer.alloc(640 * 480, 200),
+		Buffer.alloc((640 * 480) / 2, 128)
+	]);
+
+	test('explains when the camera is taken away while reading', async ({ baseURL }) => {
+		await withCamera(BLANK, baseURL, async (page) => {
+			await readMode(page);
+			await page.getByRole('button', { name: 'Use camera' }).click();
+			await expect(page.locator('video')).toBeVisible();
+			// stop() does not fire `ended`; the browser does when a device goes away.
+			await page.evaluate("window.cameraTracks[0].dispatchEvent(new Event('ended'))");
+			await expect(page.getByRole('alert')).toContainText('The camera did not respond');
+			await expect(page.locator('video')).toHaveCount(0);
+			expect(await trackStates(page)).toBe('ended');
+		});
+	});
+
+	test('does not turn the camera on in a tab left during the permission prompt', async ({ baseURL }) => {
+		await withCamera(BLANK, baseURL, async (page) => {
+			await readMode(page);
+			await page.evaluate(() => {
+				Object.defineProperty(document, 'visibilityState', { value: 'hidden' });
+			});
+			await page.getByRole('button', { name: 'Use camera' }).click();
+			await expect.poll(() => trackStates(page)).toBe('ended');
+			await expect(page.locator('video')).toHaveCount(0);
+			await expect(page.getByRole('button', { name: 'Use camera' })).toBeVisible();
+		});
+	});
+
 	test('keeps looking without a code and releases the camera on stop and on leaving', async ({ baseURL }) => {
-		const blank = Buffer.concat([
-			Buffer.from('YUV4MPEG2 W640 H480 F10:1 Ip A1:1 C420jpeg\nFRAME\n'),
-			Buffer.alloc(640 * 480, 200),
-			Buffer.alloc((640 * 480) / 2, 128)
-		]);
-		await withCamera(blank, baseURL, async (page) => {
+		await withCamera(BLANK, baseURL, async (page) => {
 			await readMode(page);
 			await page.getByRole('button', { name: 'Use camera' }).click();
 			await expect(page.locator('video')).toBeVisible();
