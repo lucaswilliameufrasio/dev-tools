@@ -182,6 +182,20 @@ test.describe('scan with a camera', () => {
 		});
 	});
 
+	test('turns the camera off when the tab is left while reading', async ({ baseURL }) => {
+		await withCamera(BLANK, baseURL, async (page) => {
+			await readMode(page);
+			await page.getByRole('button', { name: 'Use camera' }).click();
+			await expect(page.locator('video')).toBeVisible();
+			await page.evaluate(() => {
+				Object.defineProperty(document, 'visibilityState', { value: 'hidden' });
+				document.dispatchEvent(new Event('visibilitychange'));
+			});
+			await expect(page.locator('video')).toHaveCount(0);
+			expect(await trackStates(page)).toBe('ended');
+		});
+	});
+
 	test('does not turn the camera on in a tab left during the permission prompt', async ({ baseURL }) => {
 		await withCamera(BLANK, baseURL, async (page) => {
 			await readMode(page);

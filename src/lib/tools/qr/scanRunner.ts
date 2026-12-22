@@ -42,8 +42,8 @@ export function createScanner(): Scanner {
 			nextId += 1;
 			const id = nextId;
 			return new Promise((resolve) => {
-				pending.set(id, resolve);
 				worker.postMessage({ id, image }, [image.data.buffer]);
+				pending.set(id, resolve);
 			});
 		},
 		close
