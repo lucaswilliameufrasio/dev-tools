@@ -21,3 +21,7 @@ Instaladas com `npx skills add <repo> --skill <nome> -y` (exceto `verify-dev-too
 - `verify-dev-tools` (do projeto): como subir o build de produção, dirigir as jornadas com Playwright e guardar evidências em `verification-artifacts/`. Use antes de dar uma entrega como pronta; mantenha `features/` atualizado quando mudarem rotas, ids de campo, service worker ou CSP.
 - `frontend-design` (Anthropic): processo de direção visual para evitar aparência genérica.
 - `svelte-core-bestpractices` e `svelte-code-writer` (time do Svelte): boas práticas de Svelte 5. O `svelte-code-writer` executa `npx @sveltejs/mcp` para consultar a documentação.
+
+## Regras de negócio
+
+- **Procure a regra existente primeiro:** antes de criar função, validação ou cálculo que implemente uma regra de negócio, carregue a skill `lean-implementation` (`lucaswilliameufrasio/agent-skills`). Em edições rotineiras (texto, renomeação, teste isolado), não carregue.
